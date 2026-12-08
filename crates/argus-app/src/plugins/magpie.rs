@@ -4,7 +4,7 @@
 //! `/v1/magpie/trace`, `/v1/magpie/usage/requests?period=today&limit=1`, and
 //! `/v1/magpie/concurrency`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use argus_core::plugins::{ExternalItem, ExternalLevel, ExternalTone, MagpiePluginConfig};
@@ -17,10 +17,19 @@ const TIMEOUT: Duration = Duration::from_secs(4);
 const PROVIDER_ID: &str = "magpie";
 const PROVIDER_NAME: &str = "Magpie";
 
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct QuotaList {
-    data: Vec<QuotaEntry>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    data: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -30,8 +39,10 @@ struct QuotaEntry {
     name: String,
     plan: Option<String>,
     user: Option<String>,
+    alias: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
     windows: Vec<QuotaWindow>,
-    balance: Option<f64>,
+    balance: Option<serde_json::Value>,
     error: Option<String>,
 }
 
@@ -45,14 +56,19 @@ struct QuotaWindow {
     unlimited: Option<bool>,
     display: Option<String>,
     text: Option<String>,
-    balance: Option<f64>,
+    limit: Option<f64>,
+    unit: Option<String>,
+    aside: Option<bool>,
+    balance: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct UsageResponse {
     total: u64,
+    #[serde(default, deserialize_with = "null_as_default")]
     rows: Vec<UsageRow>,
+    #[serde(default, deserialize_with = "null_as_default")]
     series: Vec<UsageBucket>,
 }
 
@@ -78,6 +94,7 @@ struct UsageBucket {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct ConcurrencyResponse {
+    #[serde(default, deserialize_with = "null_as_default")]
     active: Vec<serde_json::Value>,
     requests: Option<u64>,
     tools: Option<u64>,
@@ -88,6 +105,7 @@ struct ConcurrencyResponse {
 #[serde(default)]
 struct TraceResponse {
     totals: TraceTotals,
+    #[serde(default, deserialize_with = "null_as_default")]
     routes: Vec<TraceRoute>,
 }
 
@@ -106,7 +124,9 @@ struct TraceRoute {
     model: String,
     provider: String,
     group: Option<TraceGroup>,
+    #[serde(default, deserialize_with = "null_as_default")]
     order: Vec<TraceOrderEntry>,
+    #[serde(default, deserialize_with = "null_as_default")]
     tries: Vec<TraceTry>,
     done: bool,
     status: u16,
@@ -655,22 +675,116 @@ fn clipped_label(text: &str, max_chars: usize) -> String {
     }
 }
 
-fn account_matches(filter: &[String], key: &str, provider: &str, name: &str) -> bool {
+fn account_matches(
+    filter: &[String],
+    key: &str,
+    provider: &str,
+    name: &str,
+    user: Option<&str>,
+    alias: Option<&str>,
+) -> bool {
     if filter.is_empty() {
         return true;
     }
     let key_l = key.to_ascii_lowercase();
     let prov_l = provider.to_ascii_lowercase();
     let name_l = name.to_ascii_lowercase();
+    let user_l = user.unwrap_or_default().trim().to_ascii_lowercase();
+    let alias_l = alias.unwrap_or_default().trim().to_ascii_lowercase();
     filter.iter().any(|pattern| {
         let p = pattern.trim().to_ascii_lowercase();
-        !p.is_empty() && (key_l == p || prov_l == p || name_l == p || key_l.contains(&p))
+        !p.is_empty()
+            && (key_l == p
+                || prov_l == p
+                || name_l == p
+                || key_l.contains(&p)
+                || (!user_l.is_empty() && (user_l == p || user_l.contains(&p)))
+                || (!alias_l.is_empty() && (alias_l == p || alias_l.contains(&p))))
     })
+}
+
+fn format_balance_value(value: &serde_json::Value, unit: Option<&str>) -> Option<String> {
+    match value {
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        serde_json::Value::Number(n) => {
+            let val = n.as_f64().filter(|v| v.is_finite())?;
+            if let Some(unit) = unit.map(str::trim).filter(|u| !u.is_empty()) {
+                if val.fract().abs() < 1e-6 {
+                    Some(format!("{val:.0} {unit}"))
+                } else {
+                    Some(format!("{val:.2} {unit}"))
+                }
+            } else {
+                Some(format!("${val:.2}"))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compact_balance_display(full: &str) -> String {
+    let trimmed = full.trim();
+    let cut_at = [" (", "（"]
+        .iter()
+        .filter_map(|sep| trimmed.find(sep))
+        .min()
+        .unwrap_or(trimmed.len());
+    let head = trimmed[..cut_at].trim();
+    let base = if head.is_empty() { trimmed } else { head };
+    clipped_label(base, 14)
+}
+
+fn window_is_balance_placeholder(window: &QuotaWindow) -> bool {
+    window
+        .balance
+        .as_ref()
+        .and_then(|v| format_balance_value(v, window.unit.as_deref()))
+        .is_some()
+        && window.limit.is_none()
+        && window.used.unwrap_or(0.0) <= 0.0
+        && window.unlimited != Some(true)
+}
+
+fn entry_balance_full(entry: &QuotaEntry) -> Option<String> {
+    entry
+        .balance
+        .as_ref()
+        .and_then(|v| format_balance_value(v, None))
+        .or_else(|| {
+            entry.windows.iter().find_map(|w| {
+                w.balance
+                    .as_ref()
+                    .and_then(|v| format_balance_value(v, w.unit.as_deref()))
+            })
+        })
+}
+
+fn short_account_tag(user: Option<&str>, alias: Option<&str>) -> Option<String> {
+    let raw = user
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| alias.map(str::trim).filter(|s| !s.is_empty()))?;
+    let trimmed = if let Some((head, _)) = raw.split_once('@') {
+        let head = head.trim();
+        if head.is_empty() { raw } else { head }
+    } else if let Some((head, _)) = raw.split_once('$') {
+        let head = head.trim();
+        if head.is_empty() { raw } else { head }
+    } else {
+        raw
+    };
+    Some(trimmed.to_owned())
 }
 
 fn window_used_percent(window: &QuotaWindow) -> Option<f64> {
     if window.unlimited == Some(true) {
         return Some(0.0);
+    }
+    if window_is_balance_placeholder(window) {
+        return None;
     }
     if let Some(used) = window.used.filter(|v| v.is_finite()) {
         return Some(used.clamp(0.0, 100.0));
@@ -733,33 +847,99 @@ pub fn parse_quotas(
     include_accounts: &[String],
 ) -> Result<Vec<ExternalItem>, String> {
     let parsed: QuotaList = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut entries = Vec::with_capacity(parsed.data.len());
+    let mut first_entry_err = None;
+    for raw in parsed.data {
+        match serde_json::from_value::<QuotaEntry>(raw) {
+            Ok(entry) => entries.push(entry),
+            Err(err) => {
+                if first_entry_err.is_none() {
+                    first_entry_err = Some(err.to_string());
+                }
+            }
+        }
+    }
+    if entries.is_empty()
+        && let Some(err) = first_entry_err
+    {
+        return Err(err);
+    }
+
     let mut provider_counts: HashMap<String, usize> = HashMap::new();
-    for entry in &parsed.data {
+    let mut base_key_counts: HashMap<String, usize> = HashMap::new();
+    for entry in &entries {
+        let provider_raw = entry.provider.trim();
+        if provider_raw.is_empty() {
+            continue;
+        }
         let usable = entry
             .windows
             .iter()
             .any(|w| window_used_percent(w).is_some())
-            || entry.balance.is_some();
+            || entry_balance_full(entry).is_some();
         if usable {
             *provider_counts
-                .entry(entry.provider.to_ascii_lowercase())
+                .entry(provider_raw.to_ascii_lowercase())
+                .or_insert(0) += 1;
+            let name_raw = entry.name.trim();
+            let base_key = if name_raw.is_empty() || name_raw.eq_ignore_ascii_case(provider_raw) {
+                provider_raw.to_owned()
+            } else {
+                format!("{provider_raw}:{name_raw}")
+            };
+            *base_key_counts
+                .entry(base_key.to_ascii_lowercase())
                 .or_insert(0) += 1;
         }
     }
 
+    let mut used_keys: HashSet<String> = HashSet::new();
     let mut items = Vec::new();
-    for entry in parsed.data {
+    for entry in entries {
         let provider_raw = entry.provider.trim();
         if provider_raw.is_empty() {
             continue;
         }
         let name_raw = entry.name.trim();
-        let account_key = if name_raw.is_empty() || name_raw.eq_ignore_ascii_case(provider_raw) {
+        let base_key = if name_raw.is_empty() || name_raw.eq_ignore_ascii_case(provider_raw) {
             provider_raw.to_owned()
         } else {
             format!("{provider_raw}:{name_raw}")
         };
-        if !account_matches(include_accounts, &account_key, provider_raw, name_raw) {
+        let duplicated_base = base_key_counts
+            .get(&base_key.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
+            > 1;
+        let acct_tag = if duplicated_base {
+            short_account_tag(entry.user.as_deref(), entry.alias.as_deref())
+        } else {
+            None
+        };
+        let candidate_key = match &acct_tag {
+            Some(tag) => format!("{base_key}:{tag}"),
+            None => base_key,
+        };
+        let mut account_key = candidate_key.clone();
+        if !used_keys.insert(account_key.to_ascii_lowercase()) {
+            let mut suffix = 2usize;
+            loop {
+                let next = format!("{candidate_key}#{suffix}");
+                if used_keys.insert(next.to_ascii_lowercase()) {
+                    account_key = next;
+                    break;
+                }
+                suffix += 1;
+            }
+        }
+        if !account_matches(
+            include_accounts,
+            &account_key,
+            provider_raw,
+            name_raw,
+            entry.user.as_deref(),
+            entry.alias.as_deref(),
+        ) {
             continue;
         }
 
@@ -768,14 +948,15 @@ pub fn parse_quotas(
             .iter()
             .filter_map(|w| window_used_percent(w).map(|used| (w, used)))
             .collect();
-        let balance = entry
-            .balance
-            .or_else(|| entry.windows.iter().find_map(|w| w.balance))
-            .filter(|v| v.is_finite());
+        let balance_full = entry_balance_full(&entry);
 
-        if percent_windows.is_empty() && balance.is_none() {
+        if percent_windows.is_empty() && balance_full.is_none() {
             continue;
         }
+
+        let has_meaningful_percent = percent_windows.iter().any(|(w, used)| {
+            *used > 0.0 || w.limit.is_some() || w.unlimited == Some(true) || w.aside != Some(true)
+        });
 
         let prov_title = title_case_provider(provider_raw);
         let multiple = provider_counts
@@ -783,21 +964,29 @@ pub fn parse_quotas(
             .copied()
             .unwrap_or(0)
             > 1;
-        let label = if multiple && !name_raw.is_empty() {
+        let label = if let Some(tag) = acct_tag.as_deref() {
+            clipped_label(tag, 10)
+        } else if multiple && !name_raw.is_empty() {
             clipped_label(name_raw, 10)
         } else {
             clipped_label(&prov_title, 10)
         };
-        let display_title = if name_raw.is_empty() || name_raw.eq_ignore_ascii_case(provider_raw) {
+        let base_title = if name_raw.is_empty() || name_raw.eq_ignore_ascii_case(provider_raw) {
             tr!("plugins.magpie.quotaLabel", provider = prov_title.clone())
         } else {
             format!("{prov_title} ({name_raw})")
         };
+        let display_title = match acct_tag.as_deref() {
+            Some(tag) => format!("{base_title} · {tag}"),
+            None => base_title,
+        };
 
-        let (value, widest, level, history_value) = if let Some((_, max_used)) = percent_windows
-            .iter()
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .copied()
+        let (value, widest, level, history_value) = if (has_meaningful_percent
+            || balance_full.is_none())
+            && let Some((_, max_used)) = percent_windows
+                .iter()
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .copied()
         {
             let shown = if show_remaining {
                 (100.0 - max_used).clamp(0.0, 100.0)
@@ -817,13 +1006,14 @@ pub fn parse_quotas(
                 level,
                 Some((shown / 100.0).clamp(0.0, 1.0) as f32),
             )
-        } else if let Some(bal) = balance {
-            (
-                format!("${bal:.2}"),
-                "$888.88".into(),
-                ExternalLevel::Normal,
-                None,
-            )
+        } else if let Some(bal) = balance_full.as_deref() {
+            let compact = compact_balance_display(bal);
+            let widest = if compact.chars().count() > 7 {
+                compact.clone()
+            } else {
+                "$888.88".into()
+            };
+            (compact, widest, ExternalLevel::Normal, None)
         } else {
             continue;
         };
@@ -845,8 +1035,8 @@ pub fn parse_quotas(
         {
             details.push((tr!("plugins.magpie.detail.user"), user.to_owned()));
         }
-        if let Some(bal) = balance {
-            details.push((tr!("plugins.magpie.detail.balance"), format!("${bal:.2}")));
+        if let Some(bal) = balance_full {
+            details.push((tr!("plugins.magpie.detail.balance"), bal));
         }
         for window in &entry.windows {
             let win_name = if window.name.trim().is_empty() {
@@ -864,6 +1054,12 @@ pub fn parse_quotas(
                 .filter(|s| !s.is_empty())
             {
                 custom_text.to_owned()
+            } else if let Some(bal) = window
+                .balance
+                .as_ref()
+                .and_then(|v| format_balance_value(v, window.unit.as_deref()))
+            {
+                bal
             } else if let Some(used) = window_used_percent(window) {
                 let pct = if show_remaining {
                     tr!(
@@ -878,8 +1074,6 @@ pub fn parse_quotas(
                 } else {
                     pct
                 }
-            } else if let Some(bal) = window.balance.filter(|v| v.is_finite()) {
-                format!("${bal:.2}")
             } else {
                 continue;
             };
@@ -1136,5 +1330,116 @@ mod tests {
         let errored = parse_route(error_payload, None).unwrap();
         assert_eq!(errored.value, "OpenAI !500");
         assert_eq!(errored.level, ExternalLevel::Critical);
+    }
+
+    #[test]
+    fn parses_string_balances_multi_accounts_null_slices_and_skips_bad_entries() {
+        let payload = r#"{
+            "object": "list",
+            "data": [
+                {
+                    "provider": "qwenwork",
+                    "name": "QwenWork",
+                    "user": "6892",
+                    "balance": "347.51 credits (monthly 47.51 · long-term 300)",
+                    "windows": [
+                        { "name": "Credits", "used": 0, "remaining": 100, "display": "347.51 credits", "unit": "credits", "balance": 347.5116 }
+                    ]
+                },
+                {
+                    "provider": "autoclaw-cn",
+                    "name": "AutoClaw 国内 (Zhipu)",
+                    "balance": "5,400 积分",
+                    "windows": [
+                        { "name": "每日签到", "used": 0, "remaining": 100, "display": "今日已签 ✓ +200", "aside": true },
+                        { "name": "积分余额", "used": 0, "remaining": 100, "balance": 5400 }
+                    ]
+                },
+                {
+                    "provider": "anyrouter",
+                    "name": "AnyRouter",
+                    "balance": "$433.675532",
+                    "windows": [
+                        { "name": "累计消耗", "used": 0, "remaining": 100, "display": "$141.324468", "aside": true },
+                        { "name": "余额", "used": 0, "remaining": 100, "display": "$433.675532", "balance": 433.675532 }
+                    ]
+                },
+                {
+                    "provider": "opendesign",
+                    "name": "Open Design",
+                    "balance": "$0.41",
+                    "windows": [
+                        { "name": "7 days", "used": 3, "remaining": 97, "limit": 150000 }
+                    ]
+                },
+                {
+                    "provider": "deepseek",
+                    "name": "DeepSeek",
+                    "balance": "¥11.71",
+                    "windows": null
+                },
+                {
+                    "provider": "google",
+                    "name": "Google Gemini",
+                    "balance": "≈$20.00",
+                    "windows": []
+                },
+                {
+                    "provider": "codex",
+                    "name": "ChatGPT",
+                    "user": "alice@example.com",
+                    "windows": [{ "name": "5 hours", "used": 1, "remaining": 99 }]
+                },
+                {
+                    "provider": "codex",
+                    "name": "ChatGPT",
+                    "user": "bob@example.com",
+                    "windows": [{ "name": "5 hours", "used": 5, "remaining": 95 }]
+                },
+                {
+                    "provider": 12345
+                }
+            ]
+        }"#;
+
+        let items = parse_quotas(payload, false, &[]).unwrap();
+        let by_id: HashMap<&str, &ExternalItem> =
+            items.iter().map(|i| (i.id.as_str(), i)).collect();
+
+        let qwen = by_id["magpie:quota:qwenwork"];
+        assert_eq!(qwen.value, "347.51 credits");
+        assert!(
+            qwen.details
+                .iter()
+                .any(|(_, v)| v == "347.51 credits (monthly 47.51 · long-term 300)")
+        );
+
+        assert_eq!(
+            by_id["magpie:quota:autoclaw-cn:AutoClaw 国内 (Zhipu)"].value,
+            "5,400 积分"
+        );
+        assert_eq!(by_id["magpie:quota:anyrouter"].value, "$433.675532");
+
+        let opendesign = by_id["magpie:quota:opendesign:Open Design"];
+        assert_eq!(opendesign.value, "3%");
+        assert!(opendesign.details.iter().any(|(_, v)| v == "$0.41"));
+
+        assert_eq!(by_id["magpie:quota:deepseek"].value, "¥11.71");
+        assert_eq!(by_id["magpie:quota:google:Google Gemini"].value, "≈$20.00");
+
+        let alice = by_id["magpie:quota:codex:ChatGPT:alice"];
+        let bob = by_id["magpie:quota:codex:ChatGPT:bob"];
+        assert_eq!(alice.label, "alice");
+        assert_eq!(bob.label, "bob");
+        assert_eq!(alice.value, "1%");
+        assert_eq!(bob.value, "5%");
+
+        // Null sequence tolerance across the other Magpie endpoints as well.
+        parse_route(
+            r#"{"totals":{"requests":0},"routes":null}"#,
+            Some(r#"{"active":null,"requests":0,"waiting":0}"#),
+        )
+        .unwrap();
+        parse_today_usage(r#"{"total":0,"rows":null,"series":null}"#, false).unwrap();
     }
 }
