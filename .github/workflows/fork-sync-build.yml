@@ -1,0 +1,247 @@
+# Automated fork CI: syncs main from Ray-lea/Argus, merges into custom,
+# verifies, builds standalone x64 binary, and publishes custom-v<version> release.
+name: Fork Sync & Build
+
+on:
+  push:
+    branches: [custom]
+  schedule:
+    - cron: "37 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: Build and publish release even if upstream has no new commits
+        required: false
+        default: true
+        type: boolean
+      skip_sync:
+        description: Skip upstream merge and build current custom HEAD directly
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-sync-build
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  sync:
+    name: Sync upstream & merge into custom
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      should_build: ${{ steps.sync.outputs.should_build }}
+      head_sha: ${{ steps.sync.outputs.head_sha }}
+      merged_upstream: ${{ steps.sync.outputs.merged_upstream }}
+      upstream_sha: ${{ steps.sync.outputs.upstream_sha }}
+    steps:
+      - name: Decide fast-path vs upstream sync
+        id: mode
+        run: |
+          if [[ "${{ github.event_name }}" == "push" || ( "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.skip_sync }}" == "true" ) ]]; then
+            echo "run_sync=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_sync=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync fork main branch from upstream
+        if: steps.mode.outputs.run_sync == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=main || true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.mode.outputs.run_sync == 'true'
+        with:
+          ref: custom
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_PAT || github.token }}
+
+      - name: Merge upstream main into custom
+        id: sync
+        env:
+          HAS_PAT: ${{ secrets.SYNC_PAT != '' }}
+        run: |
+          if [[ "${{ steps.mode.outputs.run_sync }}" != "true" ]]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "merged_upstream=false" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git remote add upstream https://github.com/Ray-lea/Argus.git 2>/dev/null || git remote set-url upstream https://github.com/Ray-lea/Argus.git
+          git fetch upstream main
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+
+          if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
+            echo "custom is already up to date with upstream/main ($UPSTREAM_SHA)."
+            echo "merged_upstream=false" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.force_build }}" == "true" ]]; then
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git merge --no-commit --no-ff "$UPSTREAM_SHA"; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+            {
+              echo "### Upstream merge conflict"
+              echo ""
+              echo "Merging \`upstream/main\` (\`${UPSTREAM_SHA}\`) into \`custom\` produced conflicts:"
+              echo ""
+              for file in $CONFLICTS; do
+                echo "- \`$file\`"
+              done
+              echo ""
+              echo "Resolve locally:"
+              echo '```powershell'
+              echo "git fetch upstream"
+              echo "git checkout main && git merge --ff-only upstream/main"
+              echo "git checkout custom && git merge main"
+              echo "git push origin main custom"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort || true
+            exit 1
+          fi
+
+          if [[ "$HAS_PAT" != "true" && -n "$(git status --porcelain -- .github/workflows)" ]]; then
+            git checkout HEAD -- .github/workflows || true
+            git clean -fd -- .github/workflows || true
+            {
+              echo "### Note: skipped .github/workflows changes during bot merge"
+              echo ""
+              echo "Default \`GITHUB_TOKEN\` lacks \`workflows\` permission; kept fork's existing \`.github/workflows\` files. Configure secret \`SYNC_PAT\` (classic PAT with \`repo\` + \`workflow\` or fine-grained Workflows write) if workflow updates should merge automatically."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          git commit -m "chore(sync): merge upstream main (${UPSTREAM_SHA:0:8})"
+          git push origin custom
+          NEW_HEAD=$(git rev-parse HEAD)
+          echo "merged_upstream=true" >> "$GITHUB_OUTPUT"
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$NEW_HEAD" >> "$GITHUB_OUTPUT"
+
+  build_release:
+    name: Build & Publish x64 Release
+    needs: sync
+    if: needs.sync.outputs.should_build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.sync.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.26.0
+          cache: true
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt,clippy --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fork-release-x64
+          cache-on-failure: true
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify lint, i18n, docs, cycles, fmt, and core tests
+        env:
+          ARGUS_LOCALE: en-US
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnpm lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm i18n; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm docs:lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/module-cycles.mjs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo fmt --all --check; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p argus-core -p argus-view-logic -p argus-app --locked; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build standalone x64 binary
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $version = "$base.$env:GITHUB_RUN_NUMBER"
+          $tag = "custom-v$version"
+          $short = (git rev-parse --short=7 HEAD).Trim()
+          $env:ARGUS_BUILD_METADATA = "custom.$env:GITHUB_RUN_NUMBER.g$short"
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "TAG=$tag" >> $env:GITHUB_ENV
+          "SHORT_SHA=$short" >> $env:GITHUB_ENV
+          node scripts/build.mjs --arch x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage release artifacts and SHA-256 checksums
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Path staged -Force | Out-Null
+          $exeName = "Argus_$($env:VERSION)_x64.exe"
+          $exeDest = Join-Path "staged" $exeName
+          Copy-Item -LiteralPath "target/release/argus.exe" -Destination $exeDest
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exeDest).Hash.ToLowerInvariant()
+          "EXE_HASH=$hash" >> $env:GITHUB_ENV
+          $sumsPath = Join-Path (Resolve-Path staged).Path "SHA256SUMS.txt"
+          [System.IO.File]::WriteAllText($sumsPath, "$hash  $exeName`n", [System.Text.UTF8Encoding]::new($false))
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Argus-custom-x64-${{ env.VERSION }}
+          path: staged/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.sync.outputs.head_sha }}
+          MERGED_UPSTREAM: ${{ needs.sync.outputs.merged_upstream }}
+          UPSTREAM_SHA: ${{ needs.sync.outputs.upstream_sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $notes = @(
+            "Automated custom fork build from branch ``custom`` (``$($env:HEAD_SHA)``).",
+            "",
+            "- Version: ``$($env:VERSION)``",
+            "- Tag: ``$($env:TAG)``",
+            "- Upstream synced in this run: ``$($env:MERGED_UPSTREAM)`` ($($env:UPSTREAM_SHA))",
+            "- SHA-256 (``Argus_$($env:VERSION)_x64.exe``): ``$($env:EXE_HASH)``"
+          ) -join "`n"
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          [System.IO.File]::WriteAllText($notesFile, $notes + "`n", [System.Text.UTF8Encoding]::new($false))
+          gh release create $env:TAG staged/* `
+            --target $env:HEAD_SHA `
+            --title "Argus Custom $($env:VERSION)" `
+            --latest `
+            --notes-file $notesFile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
