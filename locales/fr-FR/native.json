@@ -287,5 +287,38 @@
     "notReady": "L’autorisation de démarrage de l’administrateur n’est pas prête.",
     "taskRejected": "Le Planificateur de tâches Windows n’a pas pu créer la tâche de démarrage en tant qu’administrateur ; ce démarrage n’est donc pas activé. La protection des tâches planifiées dans un logiciel de sécurité tel que 360 peut en être responsable. Vérifiez le journal de blocage correspondant ; s’il identifie une opération d’Argus, autorisez cette modification et réessayez. Si aucun enregistrement correspondant n’existe, fournissez le journal de diagnostic Argus.",
     "revokedRestartFailed": "L’autorisation de démarrage en tant qu’administrateur a été révoquée. Ce processus conserve ses droits d’administrateur ; quittez puis rouvrez Argus pour l’exécuter avec des droits standard."
+  },
+  "plugins": {
+    "magpie": {
+      "todayName": "Utilisation Magpie du jour",
+      "concurrencyShort": "File",
+      "concurrencyName": "Concurrence Magpie",
+      "quotaLabel": "Quota {provider}",
+      "detail": {
+        "requests": "Requêtes",
+        "tokens": "Jetons totaux",
+        "inputOutput": "Entrée / Sortie",
+        "cacheRead": "Cache lu",
+        "errors": "Erreurs",
+        "cost": "Coût est.",
+        "lastModel": "Dernier modèle",
+        "activeRequests": "Requêtes actives",
+        "activeTools": "Outils actifs",
+        "waiting": "En attente",
+        "plan": "Offre",
+        "user": "Compte",
+        "balance": "Solde",
+        "used": "{value} utilisé",
+        "remaining": "{value} restant",
+        "unlimited": "Illimité",
+        "resetInMinutes": "Réinit. dans {minutes} min",
+        "resetInHours": "Réinit. dans {hours} h {minutes} min",
+        "resetInDays": "Réinit. dans {days} j {hours} h",
+        "usedShort": "Utilisé : {value}",
+        "remainingShort": "Restant : {value}",
+        "requestsValue": "{calls}",
+        "tokensPair": "{input} / {output}"
+      }
+    }
   }
 }

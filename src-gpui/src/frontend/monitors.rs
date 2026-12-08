@@ -34,6 +34,7 @@ pub(in crate::frontend) fn metric_color(metric: Metric, p: Palette) -> Hsla {
         Metric::Network => p.network,
         Metric::Battery | Metric::BatteryPower => p.battery,
         Metric::Uptime => p.muted,
+        Metric::External => p.accent,
     }
 }
 
@@ -1757,6 +1758,8 @@ mod tests {
             bounds: None,
             trend: None,
             pair: None,
+            external_tone: None,
+            external_history: Vec::new(),
         }
     }
 

@@ -376,7 +376,15 @@ mod native {
         let _ = privilege::enable_increase_quota_privilege();
         let _ = nt::set_system_memory_list_command(nt::MEMORY_EMPTY_WORKING_SETS);
         let _ = nt::set_system_memory_list_command(nt::MEMORY_FLUSH_MODIFIED_LIST);
-        nt::set_system_memory_list_command(nt::MEMORY_PURGE_STANDBY_LIST)
+        nt::set_system_memory_list_command(nt::MEMORY_PURGE_STANDBY_LIST).map_err(|status| {
+            if status == nt::STATUS_PRIVILEGE_NOT_HELD || status == nt::STATUS_ACCESS_DENIED {
+                ActionError::AccessDenied
+            } else {
+                ActionError::Os {
+                    code: status as u32,
+                }
+            }
+        })
     }
 
     pub fn execute_release<F>(options: &MemoryReleaseOptions, deep_runner: F) -> MemoryReleaseReport

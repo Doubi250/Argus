@@ -40,6 +40,8 @@ pub enum Metric {
     BatteryPower,
     /// Time since Windows started.
     Uptime,
+    /// External plugin metric identified by `device` (`external@<id>`).
+    External,
 }
 
 impl Metric {
@@ -82,6 +84,7 @@ impl Metric {
                 | Metric::DiskActive
                 | Metric::DiskTemperature
                 | Metric::Network
+                | Metric::External
         )
     }
 
@@ -238,12 +241,13 @@ impl Reading {
             None => (text, None),
         };
         let metric: Metric = serde_json::from_value(serde_json::Value::String(name.into())).ok()?;
-        Some(Self {
-            metric,
-            device: device
-                .filter(|device| !device.is_empty() && metric.per_device())
-                .map(str::to_owned),
-        })
+        let device = device
+            .filter(|device| !device.is_empty() && metric.per_device())
+            .map(str::to_owned);
+        if metric == Metric::External && device.is_none() {
+            return None;
+        }
+        Some(Self { metric, device })
     }
 
     pub fn text(&self) -> String {
@@ -973,5 +977,15 @@ mod tests {
             serde_json::to_value(&kept).unwrap(),
             serde_json::json!({ "cpu": { "critical": 95.0 } })
         );
+    }
+
+    #[test]
+    fn external_reading_requires_non_empty_device_id() {
+        let parsed = super::Reading::parse("external@magpie:today").unwrap();
+        assert_eq!(parsed.metric, Metric::External);
+        assert_eq!(parsed.device.as_deref(), Some("magpie:today"));
+        assert_eq!(parsed.text(), "external@magpie:today");
+        assert_eq!(super::Reading::parse("external"), None);
+        assert_eq!(super::Reading::parse("external@"), None);
     }
 }

@@ -258,6 +258,9 @@ impl HostServices {
             meta: argus_core::meta::MetaStore::inactive(),
             services: argus_core::services::ServiceCatalog::default(),
             rules: Arc::new(argus_service::RuleRunner::inactive()),
+            plugins: Arc::new(argus_app::plugins::PluginManager::inactive(
+                root.join("plugins"),
+            )),
         };
         Self::for_test_with(identifier, &root.join("settings.json"), root, true, app)
     }

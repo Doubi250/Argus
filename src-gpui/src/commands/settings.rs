@@ -11,8 +11,8 @@ use crate::hotkey::HotkeyError;
 use crate::native_runtime::{Host, HostEvent};
 use crate::settings::{
     DesktopMonitorPatch, GraphicsAdapter, HostGraphicsPort, Language, MemoryReleasePatch,
-    SettingsView, TaskbarMonitorPatch, Theme, ThresholdsPatch, TrayIcon, TrayMenu, Unsaved,
-    graphics_adapter_log,
+    PluginsPatch, SettingsView, TaskbarMonitorPatch, Theme, ThresholdsPatch, TrayIcon, TrayMenu,
+    Unsaved, graphics_adapter_log,
 };
 use crate::shell::hotkey::{HotkeyChange, HotkeyFinish};
 
@@ -303,4 +303,26 @@ pub fn set_memory_release(app: &Host, patch: MemoryReleasePatch) -> Result<Setti
         .update(|settings| patch.apply(&mut settings.memory_release))
         .map_err(|error| argus_core::os_message::io_error(&error))?;
     Ok(settings_view(app))
+}
+
+pub fn set_plugins(app: &Host, patch: PluginsPatch) -> Result<SettingsView, String> {
+    let saved = app
+        .settings()
+        .update(|settings| patch.apply(&mut settings.plugins))
+        .map_err(|error| argus_core::os_message::io_error(&error))?;
+    app.app().plugins.update(saved.plugins);
+    Ok(settings_view(app))
+}
+
+pub fn plugins_status(app: &Host) -> argus_core::plugins::PluginsStatus {
+    app.app().plugins.status()
+}
+
+pub fn reload_plugins(app: &Host) -> argus_core::plugins::PluginsStatus {
+    app.app().plugins.refresh();
+    app.app().plugins.status()
+}
+
+pub fn open_plugins_dir(app: &Host) -> Result<(), String> {
+    super::open_folder(app.app().plugins.plugins_dir())
 }

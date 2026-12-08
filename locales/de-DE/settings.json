@@ -455,6 +455,25 @@
       "interval": "Prüfintervall",
       "everyMinutes": "Alle {minutes} Min.",
       "skipForeground": "Vordergrundfenster bei Automatik überspringen"
+    },
+    "plugins": {
+      "title": "Externe Plugins & Magpie",
+      "desc": "Fragt im Hintergrund das lokale Magpie-Gateway und eigene JSON-Anbieter aus dem Plugin-Ordner ab.",
+      "everySeconds": "Alle {seconds} s",
+      "reload": "Neu laden",
+      "reloaded": "Aktualisierung externer Plugins gestartet.",
+      "openFolder": "Plugin-Ordner öffnen",
+      "disabled": "Deaktiviert",
+      "itemsCount": "{count} Einträge",
+      "magpie": {
+        "enabled": "Integrierten Magpie-Anbieter aktivieren",
+        "poll": "Abfrageintervall",
+        "showRemaining": "Verbleibenden Kontingentanteil anzeigen",
+        "showTodayUsage": "Heutige Nutzung anzeigen",
+        "showUsageCost": "Geschätzte Kosten einbeziehen",
+        "showConcurrency": "Aktive Parallelität anzeigen",
+        "url": "Gateway-URL"
+      }
     }
   },
   "rules": {

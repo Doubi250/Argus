@@ -522,6 +522,7 @@ mod tests {
                 commit: 8192,
                 ..Default::default()
             }],
+            ..Default::default()
         }
     }
 

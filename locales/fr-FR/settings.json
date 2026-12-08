@@ -458,6 +458,25 @@
       "interval": "Intervalle de vérification",
       "everyMinutes": "Toutes les {minutes} min",
       "skipForeground": "Ignorer la fenêtre active lors du nettoyage automatique"
+    },
+    "plugins": {
+      "title": "Extensions externes & Magpie",
+      "desc": "Interroge en arrière-plan la passerelle locale Magpie et les manifestes JSON du dossier des extensions.",
+      "everySeconds": "Toutes les {seconds} s",
+      "reload": "Actualiser",
+      "reloaded": "Actualisation des extensions demandée.",
+      "openFolder": "Ouvrir le dossier",
+      "disabled": "Désactivé",
+      "itemsCount": "{count} éléments",
+      "magpie": {
+        "enabled": "Activer la source Magpie intégrée",
+        "poll": "Intervalle",
+        "showRemaining": "Afficher le quota restant (%)",
+        "showTodayUsage": "Afficher l'utilisation du jour",
+        "showUsageCost": "Inclure le coût estimé",
+        "showConcurrency": "Afficher la concurrence active",
+        "url": "URL de la passerelle"
+      }
     }
   },
   "rules": {

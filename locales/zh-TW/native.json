@@ -283,5 +283,38 @@
     "notReady": "系統管理員啟動授權尚未就緒。",
     "taskRejected": "Windows 工作排程器無法建立系統管理員啟動工作，未開啟以系統管理員身分執行。可能受到 360 等安全性軟體的排程工作防護：可檢視對應的攔截記錄，確認為 Argus 的操作後允許本次修改，再重試；若無對應記錄，請提供 Argus 診斷記錄檔。",
     "revokedRestartFailed": "系統管理員啟動授權已撤銷。目前處理程序仍以系統管理員權限執行；結束後重新開啟 Argus 可使用一般權限啟動。"
+  },
+  "plugins": {
+    "magpie": {
+      "todayName": "今日 Magpie 用量",
+      "concurrencyShort": "並行",
+      "concurrencyName": "Magpie 目前並行",
+      "quotaLabel": "{provider} 額度",
+      "detail": {
+        "requests": "今日請求",
+        "tokens": "Token 合計",
+        "inputOutput": "輸入 / 輸出",
+        "cacheRead": "快取命中",
+        "errors": "錯誤",
+        "cost": "預估費用",
+        "lastModel": "最近模型",
+        "activeRequests": "進行中請求",
+        "activeTools": "執行中工具",
+        "waiting": "排隊等待",
+        "plan": "方案",
+        "user": "帳戶",
+        "balance": "餘額",
+        "used": "已用 {value}",
+        "remaining": "剩餘 {value}",
+        "unlimited": "無限額",
+        "resetInMinutes": "{minutes} 分鐘後重設",
+        "resetInHours": "{hours} 小時 {minutes} 分後重設",
+        "resetInDays": "{days} 天 {hours} 小時後重設",
+        "usedShort": "已用：{value}",
+        "remainingShort": "剩餘：{value}",
+        "requestsValue": "{calls} 次",
+        "tokensPair": "{input} / {output}"
+      }
+    }
   }
 }

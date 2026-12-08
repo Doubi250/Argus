@@ -42,6 +42,7 @@ mod package;
 mod paths;
 #[cfg(windows)]
 mod pdh;
+pub mod plugins;
 pub mod power;
 #[cfg(windows)]
 pub mod privilege;

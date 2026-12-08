@@ -42,7 +42,8 @@
       "gpu": "GPU",
       "disk": "Disco",
       "network": "Red",
-      "other": "Otros"
+      "other": "Otros",
+      "plugins": "Complementos"
     },
     "all": {
       "disk": "Discos (inteligente)",
@@ -163,7 +164,13 @@
     },
     "read": "L",
     "write": "E",
-    "onDevice": "{device} {metric}"
+    "onDevice": "{device} {metric}",
+    "external": {
+      "name": "Complemento externo",
+      "short": "Plugin",
+      "option": "Plugin",
+      "tag": "Plugin"
+    }
   },
   "desktop": {
     "title": "Monitor de escritorio",
@@ -371,7 +378,8 @@
       "networkUnavailable": "Los datos de tráfico de red por proceso no están disponibles.",
       "more": "Más acciones",
       "performance": "Abrir en Rendimiento",
-      "history": "Ver historial"
+      "history": "Ver historial",
+      "pluginRefresh": "Actualizar"
     },
     "swap": {
       "label": "Intercambiar el orden",

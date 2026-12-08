@@ -458,6 +458,25 @@
       "interval": "Intervalo de comprobación",
       "everyMinutes": "Cada {minutes} min",
       "skipForeground": "Omitir ventana en primer plano en limpieza automática"
+    },
+    "plugins": {
+      "title": "Complementos externos y Magpie",
+      "desc": "Consulta en segundo plano la pasarela local Magpie y los manifiestos JSON personalizados.",
+      "everySeconds": "Cada {seconds} s",
+      "reload": "Recargar",
+      "reloaded": "Actualización de complementos iniciada.",
+      "openFolder": "Abrir carpeta",
+      "disabled": "Desactivado",
+      "itemsCount": "{count} elementos",
+      "magpie": {
+        "enabled": "Activar proveedor integrado Magpie",
+        "poll": "Intervalo de sondeo",
+        "showRemaining": "Mostrar cuota restante (%)",
+        "showTodayUsage": "Mostrar uso de hoy",
+        "showUsageCost": "Incluir coste estimado",
+        "showConcurrency": "Mostrar concurrencia activa",
+        "url": "URL de pasarela"
+      }
     }
   },
   "rules": {

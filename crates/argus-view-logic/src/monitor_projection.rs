@@ -141,6 +141,7 @@ pub fn metric_key(metric: Metric) -> &'static str {
         Metric::Battery => "battery",
         Metric::BatteryPower => "batteryPower",
         Metric::Uptime => "uptime",
+        Metric::External => "external",
     }
 }
 
@@ -506,22 +507,36 @@ pub fn arrange(
     mut readings: Vec<Reading>,
 ) -> Vec<Reading> {
     let lists = ["gpu", "disk", "network"].map(|kind| (kind, devices(snapshot, kind)));
-    let rank = |reading: &Reading| match (&reading.device, device_kind(reading.metric)) {
-        (Some(key), Some(kind)) => lists
-            .iter()
-            .find(|(listed, _)| *listed == kind)
-            .and_then(|(_, list)| list.iter().position(|device| device.key == *key))
-            .map_or(usize::MAX, |position| position + 1),
-        _ => 0,
-    };
+    let rank =
+        |reading: &Reading| match (reading.metric, &reading.device, device_kind(reading.metric)) {
+            (Metric::External, Some(id), _) => snapshot
+                .and_then(|s| s.external.iter().position(|item| item.id == *id))
+                .unwrap_or(usize::MAX),
+            (_, Some(key), Some(kind)) => lists
+                .iter()
+                .find(|(listed, _)| *listed == kind)
+                .and_then(|(_, list)| list.iter().position(|device| device.key == *key))
+                .map_or(usize::MAX, |position| position + 1),
+            _ => 0,
+        };
     let kinds = arranged(order);
     let kind_rank = |metric: Metric| {
-        kinds
-            .iter()
-            .position(|kind| kind.key == KINDS[kind_of(metric)].0)
+        if metric == Metric::External {
+            Some(kinds.len())
+        } else {
+            kinds
+                .iter()
+                .position(|kind| kind.key == KINDS[kind_of(metric)].0)
+        }
     };
     let metrics = order_of(&kinds);
-    let metric_rank = |metric: Metric| metrics.iter().position(|of| *of == metric);
+    let metric_rank = |metric: Metric| {
+        if metric == Metric::External {
+            None
+        } else {
+            metrics.iter().position(|of| *of == metric)
+        }
+    };
     readings.sort_by_key(|reading| {
         (
             kind_rank(reading.metric),
@@ -584,6 +599,10 @@ pub struct Gauge {
     pub trend: Option<Trend>,
     /// A pair's two rates kept apart, for the desktop monitor's two curves.
     pub pair: Option<[Trend; 2]>,
+    /// Custom tone override supplied by an external plugin item.
+    pub external_tone: Option<TaskbarTone>,
+    /// Normalized 0–1 history supplied by an external plugin item.
+    pub external_history: Vec<f32>,
 }
 
 /// The graphics card the GPU readings without a device follow: the one
@@ -1025,14 +1044,83 @@ pub fn gauges(
                     None,
                     None,
                 ),
+                Metric::External => {
+                    let ext_id = reading.device.as_deref().unwrap_or_default();
+                    let found =
+                        snapshot.and_then(|s| s.external.iter().find(|item| item.id == ext_id));
+                    if let Some(item) = found {
+                        let widest = if item.widest.trim().is_empty() {
+                            item.value.clone()
+                        } else {
+                            item.widest.clone()
+                        };
+                        single(
+                            (!item.value.trim().is_empty()).then(|| item.value.clone()),
+                            widest,
+                            item.history_value.map(f64::from),
+                            item.history_value.is_some(),
+                            None,
+                            None,
+                        )
+                    } else {
+                        single(None, "100%".into(), None, false, None, None)
+                    }
+                }
+            };
+            let ext_item = (metric == Metric::External)
+                .then(|| {
+                    let ext_id = reading.device.as_deref().unwrap_or_default();
+                    snapshot.and_then(|s| s.external.iter().find(|item| item.id == ext_id))
+                })
+                .flatten();
+            let (name, short) = if metric == Metric::External {
+                if let Some(item) = ext_item {
+                    let name = if item.name.trim().is_empty() {
+                        item.label.clone()
+                    } else {
+                        item.name.clone()
+                    };
+                    (name, item.label.clone())
+                } else {
+                    let raw = reading.device.as_deref().unwrap_or("plugin");
+                    let tail = raw.rsplit(':').next().unwrap_or(raw);
+                    (raw.to_owned(), clipped(tail, 8))
+                }
+            } else {
+                (name, short)
             };
             let bounds = Bounds::of(metric, thresholds, shown.built_in);
             let value = shown
                 .value
                 .map(|value| bounds.map_or(value, |bounds| measured(value, &bounds)));
-            let level = bounds
-                .zip(value)
-                .map_or(Level::Normal, |(bounds, value)| bounds.level(value));
+            let level = if let Some(item) = ext_item {
+                use argus_core::plugins::ExternalLevel;
+                match item.level {
+                    ExternalLevel::Normal => Level::Normal,
+                    ExternalLevel::High => Level::High,
+                    ExternalLevel::Critical => Level::Critical,
+                }
+            } else {
+                bounds
+                    .zip(value)
+                    .map_or(Level::Normal, |(bounds, value)| bounds.level(value))
+            };
+            let external_tone = ext_item.map(|item| {
+                use argus_core::plugins::ExternalTone;
+                match item.tone {
+                    ExternalTone::Plain => TaskbarTone::Plain,
+                    ExternalTone::Cpu => TaskbarTone::Cpu,
+                    ExternalTone::Memory => TaskbarTone::Memory,
+                    ExternalTone::Gpu => TaskbarTone::Gpu,
+                    ExternalTone::Disk => TaskbarTone::Disk,
+                    ExternalTone::Network => TaskbarTone::Network,
+                    ExternalTone::Battery => TaskbarTone::Battery,
+                    ExternalTone::Plugin => TaskbarTone::Plugin,
+                }
+            });
+            let external_history = ext_item
+                .map(|item| item.history.clone())
+                .unwrap_or_default();
             // Where the timeline keeps the reading's recent values.
             use model::SeriesKey;
             let trend = match metric {
@@ -1134,7 +1222,7 @@ pub fn gauges(
                 Metric::BatteryPower => hardware.and_then(|h| h.batteries.first()).map(|battery| {
                     Trend::one(SeriesKey::BatteryRate(battery.info.id.clone()), Scale::Span)
                 }),
-                Metric::Uptime => None,
+                Metric::Uptime | Metric::External => None,
             };
             let pair = match metric {
                 Metric::Disk => Some([
@@ -1187,6 +1275,8 @@ pub fn gauges(
                 bounds,
                 trend,
                 pair,
+                external_tone,
+                external_history,
             }
         })
         .collect()
@@ -1349,6 +1439,9 @@ pub fn pair_history(timeline: &model::Timeline, pair: &[Trend; 2], count: usize)
 /// What the desktop monitor's curve for `gauge` shows: its recent values,
 /// a pair's two rates apart.
 pub fn desk_curve(timeline: &model::Timeline, gauge: &Gauge) -> Curve {
+    if !gauge.external_history.is_empty() {
+        return vec![gauge.external_history.clone()];
+    }
     match (&gauge.pair, &gauge.trend) {
         (Some(pair), _) => pair_history(timeline, pair, CURVE_SAMPLES),
         (None, Some(trend)) => vec![history_of(timeline, trend, CURVE_SAMPLES)],
@@ -1443,6 +1536,7 @@ pub fn tone(metric: Metric) -> TaskbarTone {
         Metric::Network => TaskbarTone::Network,
         Metric::Battery | Metric::BatteryPower => TaskbarTone::Battery,
         Metric::Uptime => TaskbarTone::Plain,
+        Metric::External => TaskbarTone::Plugin,
     }
 }
 
@@ -1453,22 +1547,31 @@ pub fn taskbar_groups(gauges: &[Gauge], timeline: Option<&model::Timeline>) -> V
         .iter()
         .enumerate()
         .map(|(index, gauge)| {
-            let t = tone(gauge.reading.metric);
-            let follows = matches!(
-                t,
-                TaskbarTone::Cpu | TaskbarTone::Gpu | TaskbarTone::Battery
-            ) && index > 0
+            let t = gauge
+                .external_tone
+                .unwrap_or_else(|| tone(gauge.reading.metric));
+            let follows = gauge.reading.metric != Metric::External
+                && matches!(
+                    t,
+                    TaskbarTone::Cpu | TaskbarTone::Gpu | TaskbarTone::Battery
+                )
+                && index > 0
                 && gauges[index - 1].reading.device == gauge.reading.device
+                && gauges[index - 1].reading.metric != Metric::External
                 && tone(gauges[index - 1].reading.metric) == t;
             if !follows {
                 run = index + 1;
             }
             TaskbarGroup {
                 tone: t,
-                history: timeline
-                    .zip(gauge.trend.as_ref())
-                    .map(|(timeline, trend)| history(timeline, trend))
-                    .unwrap_or_default(),
+                history: if !gauge.external_history.is_empty() {
+                    gauge.external_history.clone()
+                } else {
+                    timeline
+                        .zip(gauge.trend.as_ref())
+                        .map(|(timeline, trend)| history(timeline, trend))
+                        .unwrap_or_default()
+                },
                 cells: match gauge.parts.as_slice() {
                     [part] => vec![TaskbarCell {
                         label: gauge.short.clone(),
@@ -1603,6 +1706,7 @@ fn family(metric: Metric) -> u8 {
         Metric::Memory | Metric::MemoryUsed => 1,
         Metric::Battery | Metric::BatteryPower => 5,
         Metric::Uptime => 6,
+        Metric::External => 7,
         metric => match device_kind(metric) {
             Some("gpu") => 2,
             Some("disk") => 3,
@@ -1620,6 +1724,7 @@ pub fn groups(gauges: &[Gauge]) -> Vec<Range<usize>> {
         let joins = index > 0 && {
             let before = &gauges[index - 1].reading;
             family(reading.metric) != family(Metric::Uptime)
+                && reading.metric != Metric::External
                 && family(reading.metric) == family(before.metric)
                 && reading.device == before.device
         };
@@ -2702,5 +2807,71 @@ mod tests {
             );
         }
         assert_eq!(history(&steady, &clock), [0.5, 0.5]);
+    }
+
+    #[test]
+    fn external_gauges_project_online_offline_and_arrange() {
+        use argus_core::plugins::{ExternalItem, ExternalLevel, ExternalTone};
+
+        let mut snap = snapshot();
+        snap.external = vec![
+            ExternalItem {
+                id: "magpie:today".into(),
+                provider: "magpie".into(),
+                provider_name: "Magpie".into(),
+                label: "Magpie".into(),
+                name: "Today".into(),
+                value: "12.4M".into(),
+                widest: "888.8M".into(),
+                tone: ExternalTone::Plugin,
+                level: ExternalLevel::High,
+                tooltip: None,
+                details: vec![],
+                history_value: Some(0.45),
+                history: vec![0.1, 0.45],
+            },
+            ExternalItem {
+                id: "weather:temp".into(),
+                provider: "weather".into(),
+                provider_name: "Weather".into(),
+                label: "Temp".into(),
+                name: "Room".into(),
+                value: "24 C".into(),
+                widest: "88 C".into(),
+                tone: ExternalTone::Cpu,
+                level: ExternalLevel::Normal,
+                tooltip: None,
+                details: vec![],
+                history_value: None,
+                history: vec![],
+            },
+        ];
+
+        let r_today = Reading::parse("external@magpie:today").unwrap();
+        let r_offline = Reading::parse("external@missing:item").unwrap();
+        let r_cpu = Reading::from(Metric::Cpu);
+        let arranged_list = arrange(
+            Some(&snap),
+            &[],
+            vec![r_today.clone(), r_cpu.clone(), r_offline.clone()],
+        );
+        assert_eq!(
+            arranged_list,
+            vec![r_cpu, r_today.clone(), r_offline.clone()]
+        );
+
+        let list = gauges(Some(&snap), &[r_today, r_offline], false);
+        assert_eq!(list[0].short, "Magpie");
+        assert_eq!(list[0].parts[0].text, "12.4M");
+        assert_eq!(list[0].level, Level::High);
+        assert_eq!(list[0].external_tone, Some(TaskbarTone::Plugin));
+        assert_eq!(
+            list[1].parts[0].text,
+            argus_core::i18n::text("format.missing")
+        );
+
+        let tg = taskbar_groups(&list, None);
+        assert_eq!(tg[0].tone, TaskbarTone::Plugin);
+        assert_eq!(tg[0].history, vec![0.1, 0.45]);
     }
 }

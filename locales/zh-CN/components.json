@@ -42,7 +42,8 @@
       "gpu": "GPU",
       "disk": "磁盘",
       "network": "网络",
-      "other": "其他"
+      "other": "其他",
+      "plugins": "外部插件"
     },
     "all": {
       "disk": "磁盘智能显示",
@@ -163,7 +164,13 @@
     },
     "read": "读",
     "write": "写",
-    "onDevice": "{device} {metric}"
+    "onDevice": "{device} {metric}",
+    "external": {
+      "name": "外部插件",
+      "short": "插件",
+      "option": "插件",
+      "tag": "插件"
+    }
   },
   "desktop": {
     "title": "桌面监控",
@@ -359,7 +366,8 @@
       "networkUnavailable": "暂无逐进程网络流量数据。",
       "more": "更多操作",
       "performance": "在性能页打开",
-      "history": "查看历史"
+      "history": "查看历史",
+      "pluginRefresh": "刷新数据"
     },
     "swap": {
       "label": "交换上下位置",

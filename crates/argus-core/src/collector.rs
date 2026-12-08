@@ -206,6 +206,9 @@ pub struct Snapshot {
     pub sessions: Vec<LogonSession>,
     /// Per-process network traffic is measured, locally or by the service.
     pub process_network: bool,
+    /// Polled readings from enabled external plugin providers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external: Vec<crate::plugins::ExternalItem>,
 }
 
 /// Snapshot in progress whose integrated-GPU supplement is deferred until
@@ -387,6 +390,7 @@ where
             leaks: self.leaks.findings().to_vec(),
             sessions,
             process_network,
+            external: Vec::new(),
         })
     }
 

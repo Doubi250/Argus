@@ -86,6 +86,19 @@ struct OptionRow {
     metrics: Vec<Metric>,
 }
 
+struct ExternalOptionItem {
+    reading_id: String,
+    text: String,
+    tip: String,
+}
+
+struct ExternalGroupRow {
+    id: String,
+    title: String,
+    detail: String,
+    items: Vec<ExternalOptionItem>,
+}
+
 /// The page's sections, in order: one per available component, the limits
 /// their readings share, then the planned ones.
 pub(in crate::frontend) const SECTIONS: [&str; 5] =
@@ -528,6 +541,97 @@ impl Desktop {
         (reading, on, next)
     }
 
+    fn toggled_external(
+        &self,
+        chosen: &[Reading],
+        order: &[Metric],
+        id: &str,
+    ) -> (Reading, bool, Vec<String>) {
+        let reading = Reading {
+            metric: Metric::External,
+            device: Some(id.to_owned()),
+        };
+        let on = chosen.contains(&reading);
+        let mut next = chosen
+            .iter()
+            .filter(|other| **other != reading)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !on {
+            next.push(reading.clone());
+        }
+        let next = arrange(self.snapshot.as_deref(), order, next)
+            .iter()
+            .map(Reading::text)
+            .collect::<Vec<_>>();
+        (reading, on, next)
+    }
+
+    fn external_rows(&self, chosen: &[Reading]) -> Vec<ExternalGroupRow> {
+        let snapshot = self.snapshot.as_deref();
+        let items = snapshot.map(|s| s.external.as_slice()).unwrap_or_default();
+        let mut rows: Vec<ExternalGroupRow> = Vec::new();
+        for item in items {
+            let text = if item.name.trim().is_empty() {
+                item.label.clone()
+            } else {
+                item.name.clone()
+            };
+            let tip = item.tooltip.clone().unwrap_or_else(|| {
+                if item.value.is_empty() {
+                    text.clone()
+                } else {
+                    format!("{text}: {}", item.value)
+                }
+            });
+            let entry = ExternalOptionItem {
+                reading_id: item.id.clone(),
+                text,
+                tip,
+            };
+            if let Some(group) = rows.iter_mut().find(|r| r.id == item.provider) {
+                group.items.push(entry);
+            } else {
+                let title = if item.provider_name.trim().is_empty() {
+                    item.provider.clone()
+                } else {
+                    item.provider_name.clone()
+                };
+                rows.push(ExternalGroupRow {
+                    id: item.provider.clone(),
+                    title,
+                    detail: item.provider.clone(),
+                    items: vec![entry],
+                });
+            }
+        }
+        let mut away = Vec::new();
+        for reading in chosen {
+            if reading.metric == Metric::External
+                && let Some(id) = reading.device.as_deref()
+                && !items.iter().any(|item| item.id == id)
+                && !away
+                    .iter()
+                    .any(|item: &ExternalOptionItem| item.reading_id == id)
+            {
+                away.push(ExternalOptionItem {
+                    reading_id: id.to_owned(),
+                    text: id.to_owned(),
+                    tip: label("components.metrics.absent"),
+                });
+            }
+        }
+        if !away.is_empty() {
+            rows.push(ExternalGroupRow {
+                id: "away".into(),
+                title: label("components.metrics.absent"),
+                detail: String::new(),
+                items: away,
+            });
+        }
+        rows
+    }
+
     /// The readings the taskbar monitor's panel offers, as the components
     /// page offers them and in the order arranged there: per kind, one set
     /// of options, or with several devices of a kind a tab per device (the
@@ -616,6 +720,59 @@ impl Desktop {
                 tone: metric_color(kind.metrics[0], self.nav.palette),
                 devices,
                 sortable,
+            });
+        }
+        let ext_rows = self.external_rows(chosen);
+        if !ext_rows.is_empty() {
+            let single = ext_rows.len() == 1;
+            let devices = ext_rows
+                .iter()
+                .map(|row| {
+                    let options = row
+                        .items
+                        .iter()
+                        .map(|item| {
+                            let (reading, on, readings) =
+                                self.toggled_external(chosen, order, &item.reading_id);
+                            let key = reading.text();
+                            PanelOption {
+                                cut: on && cut.contains(&key),
+                                key,
+                                metric: "external",
+                                text: item.text.clone(),
+                                tip: item.tip.clone(),
+                                on,
+                                readings,
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    PanelDevice {
+                        tab: if single {
+                            String::new()
+                        } else {
+                            row.title.clone()
+                        },
+                        tip: if single {
+                            String::new()
+                        } else {
+                            row.detail.clone()
+                        },
+                        chosen: !single && options.iter().any(|o| o.on),
+                        options,
+                    }
+                })
+                .collect::<Vec<_>>();
+            kinds.push(PanelKind {
+                key: "plugins",
+                title: label("components.metrics.group.plugins"),
+                tip: if single {
+                    ext_rows[0].title.clone()
+                } else {
+                    String::new()
+                },
+                tone: metric_color(Metric::External, self.nav.palette),
+                devices,
+                sortable: false,
             });
         }
         kinds
@@ -1067,12 +1224,143 @@ impl Desktop {
                     .cursor_grabbing(),
             )
         });
+        let ext_rows = self.external_rows(chosen);
+        let ext_block = (!ext_rows.is_empty()).then(|| {
+            div()
+                .relative()
+                .ml(px(-BLOCK_START))
+                .mr(px(-BLOCK_END))
+                .pl(px(BLOCK_START))
+                .pr(px(BLOCK_END))
+                .py(px(BLOCK_PAD))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(BLOCK_START))
+                        .right(px(BLOCK_END))
+                        .h(px(1.))
+                        .bg(p.stroke),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .children(ext_rows.iter().map(|row| {
+                            let full = if row.detail.is_empty() {
+                                row.title.clone()
+                            } else {
+                                format!("{}\n{}", row.title, row.detail)
+                            };
+                            let title_cell = div()
+                                .id(SharedString::from(format!("{id}-ext-{}-name", row.id)))
+                                .w(px(NAME_COLUMN))
+                                .flex_shrink_0()
+                                .min_h(px(OPTION))
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .tooltip(move |window, cx| {
+                                    widgets::tooltip(full.clone(), window, cx)
+                                })
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(theme::font(13.))
+                                        .text_color(p.ink)
+                                        .child(row.title.clone()),
+                                )
+                                .when(!row.detail.is_empty(), |cell| {
+                                    cell.child(
+                                        div()
+                                            .truncate()
+                                            .text_size(theme::font(12.))
+                                            .text_color(p.muted)
+                                            .child(row.detail.clone()),
+                                    )
+                                });
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(12.))
+                                .child(title_cell)
+                                .child(grid().children(row.items.iter().enumerate().map(
+                                    |(idx, item)| {
+                                        let (reading, on, next) =
+                                            self.toggled_external(chosen, order, &item.reading_id);
+                                        let reading_key = reading.text();
+                                        let anchor_name = format!("{id}-ext-{}-{idx}", row.id);
+                                        let named =
+                                            (monitor == Monitor::Taskbar && on).then(|| {
+                                                let group = SharedString::from(format!(
+                                                    "{anchor_name}-option"
+                                                ));
+                                                let controls = self.name_controls(
+                                                    reading_key.clone(),
+                                                    format!("{anchor_name}-name"),
+                                                    group.clone(),
+                                                    None,
+                                                    cx,
+                                                );
+                                                (group, controls)
+                                            });
+                                        let (group, controls) = named.unzip();
+                                        let tip = item.tip.clone();
+                                        Button::new(SharedString::from(anchor_name))
+                                            .when_some(group, |option, group| option.group(group))
+                                            .relative()
+                                            .h(px(OPTION))
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_start()
+                                            .gap(px(8.))
+                                            .px(px(8.))
+                                            .rounded(px(4.))
+                                            .text_size(theme::font(13.))
+                                            .line_height(theme::line_height())
+                                            .text_color(p.ink)
+                                            .role(Role::CheckBox)
+                                            .aria_toggled(if on {
+                                                Toggled::True
+                                            } else {
+                                                Toggled::False
+                                            })
+                                            .accessibility_label(format!(
+                                                "{} {}",
+                                                row.title, item.text
+                                            ))
+                                            .hover(move |style| style.bg(p.hover))
+                                            .active(move |style| style.bg(p.press))
+                                            .tooltip(move |window, cx| {
+                                                widgets::tooltip(tip.clone(), window, cx)
+                                            })
+                                            .child(self.check_box(on, false))
+                                            .child(
+                                                div().min_w_0().truncate().child(item.text.clone()),
+                                            )
+                                            .children(controls)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.choose_metrics(
+                                                    monitor,
+                                                    next.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                    },
+                                )))
+                        })),
+                )
+        });
         let body = div()
             .relative()
             .flex()
             .flex_col()
             .child(record(id, "", ""))
             .children(blocks)
+            .children(ext_block)
             .children(raised)
             // A drag of this card's blocks or options follows the pointer.
             .on_drag_move(

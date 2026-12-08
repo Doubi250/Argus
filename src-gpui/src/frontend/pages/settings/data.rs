@@ -93,6 +93,7 @@ impl Desktop {
             vec![release],
         ));
         cards.push(self.memory_release_card(window, cx));
+        cards.push(self.plugins_card(window, cx));
         let byte_unit = ByteUnit::load(&self.prefs);
         let byte_units = self.select(
             "settings-byte-unit",

@@ -77,6 +77,17 @@ impl Desktop {
                 window,
                 cx,
             ),
+            "set_plugins" => self.request(
+                AppCommand::PluginsStatus,
+                Some(Answer::PluginsStatus),
+                RequestMeta::default(),
+                window,
+                cx,
+            ),
+            "reload_plugins" => {
+                self.held.keep(&Answer::PluginsStatus, reply);
+                self.notify_toast(ToastKind::Success, label("settings.data.plugins.reloaded"));
+            }
             "administrator_status" => {
                 self.overlay.busy.remove("administratorStatus");
                 self.overlay.errors.remove("administratorStatus");

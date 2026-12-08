@@ -283,5 +283,38 @@
     "notReady": "管理员启动授权尚未就绪。",
     "taskRejected": "Windows 任务计划程序未能创建管理员启动任务，管理员运行未开启。可能受到 360 等安全软件的计划任务防护：可查看对应的拦截记录，确认是 Argus 的操作后允许本次修改，再重试；若无对应记录，请提供 Argus 诊断日志。",
     "revokedRestartFailed": "管理员启动授权已撤销。当前进程仍以管理员权限运行；退出后重新打开 Argus 可按普通权限启动。"
+  },
+  "plugins": {
+    "magpie": {
+      "todayName": "今日 Magpie 用量",
+      "concurrencyShort": "并发",
+      "concurrencyName": "Magpie 当前并发",
+      "quotaLabel": "{provider} 额度",
+      "detail": {
+        "requests": "今日请求",
+        "tokens": "Token 合计",
+        "inputOutput": "输入 / 输出",
+        "cacheRead": "缓存命中",
+        "errors": "错误",
+        "cost": "预估费用",
+        "lastModel": "最近模型",
+        "activeRequests": "进行中请求",
+        "activeTools": "运行中工具",
+        "waiting": "排队等待",
+        "plan": "方案",
+        "user": "账户",
+        "balance": "余额",
+        "used": "已用 {value}",
+        "remaining": "剩余 {value}",
+        "unlimited": "无限额",
+        "resetInMinutes": "{minutes} 分钟后重置",
+        "resetInHours": "{hours} 小时 {minutes} 分后重置",
+        "resetInDays": "{days} 天 {hours} 小时后重置",
+        "usedShort": "已用：{value}",
+        "remainingShort": "剩余：{value}",
+        "requestsValue": "{calls} 次",
+        "tokensPair": "{input} / {output}"
+      }
+    }
   }
 }

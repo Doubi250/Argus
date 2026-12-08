@@ -9,7 +9,8 @@
 //! pointer can go over to it.
 
 use super::*;
-use argus_core::monitors::Reading;
+use argus_core::monitors::{Metric, Reading};
+use argus_core::plugins::{ExternalLevel, ExternalTone};
 use argus_view_logic::monitor_projection::{history_of, pair_history};
 use argus_view_logic::reading_card::{self, Device, figure_parts};
 
@@ -96,6 +97,19 @@ impl PartialEq for Listed {
     }
 }
 
+/// Hover-card data for an external plugin reading (`Metric::External`).
+#[derive(Clone, Default, PartialEq)]
+pub(in crate::frontend) struct ExternalDetail {
+    provider_name: String,
+    title: String,
+    value: String,
+    tooltip: Option<String>,
+    details: Vec<(String, String)>,
+    level: ExternalLevel,
+    tone: ExternalTone,
+    history: Vec<f32>,
+}
+
 /// What the card of a reading shows.
 #[derive(Clone, Default, PartialEq)]
 pub(in crate::frontend) struct Detail {
@@ -122,6 +136,8 @@ pub(in crate::frontend) struct Detail {
     unknown: Option<String>,
     /// The performance page's device it opens, if still connected.
     page: String,
+    /// Present when this card represents an external plugin reading.
+    external: Option<ExternalDetail>,
 }
 
 impl Detail {
@@ -134,6 +150,9 @@ impl Detail {
 
     /// Its device's name, as screen readers name the card.
     pub(super) fn title(&self) -> String {
+        if let Some(ext) = &self.external {
+            return ext.title.clone();
+        }
         self.device
             .map(|device| label(&format!("common.resource.{}", device.key())))
             .unwrap_or_default()
@@ -160,8 +179,50 @@ impl Desktop {
     /// started) or before the first sample.
     pub(super) fn reading_detail(&self, text: &str) -> Option<Detail> {
         let reading = Reading::parse(text)?;
-        let device = Device::of(reading.metric)?;
         let snapshot = self.snapshot.as_deref()?;
+        if reading.metric == Metric::External {
+            let ext_id = reading.device.as_deref()?;
+            let found = snapshot.external.iter().find(|item| item.id == ext_id);
+            let ext = match found {
+                Some(item) => ExternalDetail {
+                    provider_name: item.provider_name.clone(),
+                    title: if item.name.trim().is_empty() {
+                        item.label.clone()
+                    } else {
+                        item.name.clone()
+                    },
+                    value: if item.value.trim().is_empty() {
+                        label("format.missing")
+                    } else {
+                        item.value.clone()
+                    },
+                    tooltip: item.tooltip.clone(),
+                    details: item.details.clone(),
+                    level: item.level,
+                    tone: item.tone,
+                    history: item.history.clone(),
+                },
+                None => ExternalDetail {
+                    provider_name: label("components.metrics.absent"),
+                    title: ext_id.to_owned(),
+                    value: label("format.missing"),
+                    tooltip: None,
+                    details: Vec::new(),
+                    level: ExternalLevel::Normal,
+                    tone: ExternalTone::Plugin,
+                    history: Vec::new(),
+                },
+            };
+            return Some(Detail {
+                reading: text.to_owned(),
+                subtitle: ext.provider_name.clone(),
+                figure: ext.value.clone(),
+                stats: ext.details.clone(),
+                external: Some(ext),
+                ..Default::default()
+            });
+        }
+        let device = Device::of(reading.metric)?;
         let bits = self.bits();
         let summary = reading_card::summary(
             snapshot,
@@ -266,6 +327,7 @@ impl Desktop {
                 _ => self.missing_disk_hint(false),
             }),
             page: summary.page,
+            external: None,
         })
     }
 
@@ -368,6 +430,9 @@ impl Flyout {
         let Some(detail) = self.readings.detail.clone() else {
             return div();
         };
+        if let Some(ext) = detail.external.clone() {
+            return self.external_detail_card(&ext, p, cx);
+        }
         let device = detail.device.unwrap_or(Device::Cpu);
         let (glyph, color) = match device {
             Device::Cpu => ("CpuIcon", p.cpu),
@@ -721,6 +786,146 @@ impl Flyout {
             })
             .child(footer)
             .children(self.detail_menu(&detail, p, cx))
+    }
+
+    /// Card rendered for an external plugin reading while hovered.
+    fn external_detail_card(
+        &self,
+        ext: &ExternalDetail,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let accent = match ext.tone {
+            ExternalTone::Plain => p.muted,
+            ExternalTone::Cpu => p.cpu,
+            ExternalTone::Memory => p.memory,
+            ExternalTone::Gpu => p.gpu,
+            ExternalTone::Disk => p.io,
+            ExternalTone::Network => p.network,
+            ExternalTone::Battery => p.battery,
+            ExternalTone::Plugin => p.accent,
+        };
+        let value_color = match ext.level {
+            ExternalLevel::Normal => p.ink,
+            ExternalLevel::High => p.io,
+            ExternalLevel::Critical => p.danger,
+        };
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(icon("ComponentsIcon", accent).size(px(16.)).flex_shrink_0())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::font(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ext.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(theme::font(12.))
+                    .text_color(p.faint)
+                    .child(ext.provider_name.clone()),
+            );
+        let value_row = div()
+            .mt(px(8.))
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap(px(12.))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::font(26.))
+                    .line_height(px(34.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_features(theme::tabular())
+                    .text_color(value_color)
+                    .child(ext.value.clone()),
+            )
+            .when(ext.history.len() > 1, |row| {
+                row.child(curve(vec![ext.history.clone()], accent).mb(px(4.)))
+            });
+        let rows = ext.details.iter().map(|(k, v)| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .py(px(3.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme::font(12.))
+                        .text_color(p.muted)
+                        .child(k.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(theme::font(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .font_features(theme::tabular())
+                        .text_color(p.ink)
+                        .child(v.clone()),
+                )
+        });
+        let footer = div()
+            .flex()
+            .gap(px(4.))
+            .mt(px(6.))
+            .px(px(8.))
+            .py(px(6.))
+            .border_t_1()
+            .border_color(p.stroke)
+            .child(self.ghost(
+                "detail-plugin-refresh",
+                "RefreshIcon",
+                label("components.taskbar.detail.pluginRefresh"),
+                Ask::ReloadPlugins,
+                p,
+                cx,
+            ))
+            .child(self.ghost(
+                "detail-plugin-settings",
+                "SettingsIcon",
+                label("components.taskbar.panel.settings"),
+                Ask::Settings,
+                p,
+                cx,
+            ));
+        div()
+            .flex()
+            .flex_col()
+            .text_size(theme::font(13.))
+            .child(div().px(px(16.)).pt(px(14.)).child(header).child(value_row))
+            .when(!ext.details.is_empty(), |card| {
+                card.child(div().mt(px(10.)).h(px(1.)).bg(p.stroke)).child(
+                    div()
+                        .px(px(16.))
+                        .py(px(8.))
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                )
+            })
+            .when_some(ext.tooltip.clone(), |card, tip| {
+                card.child(
+                    div()
+                        .px(px(16.))
+                        .pb(px(6.))
+                        .text_size(theme::font(11.5))
+                        .text_color(p.faint)
+                        .child(tip),
+                )
+            })
+            .child(footer)
     }
 
     /// A button of the card's footer: an icon and a quiet label.

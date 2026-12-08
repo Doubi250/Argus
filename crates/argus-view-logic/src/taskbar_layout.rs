@@ -107,6 +107,7 @@ pub enum Tone {
     Disk,
     Network,
     Battery,
+    Plugin,
 }
 
 impl Tone {
@@ -136,12 +137,12 @@ impl Group {
     /// The card its reading opens; none for a battery's charge and the time
     /// since Windows started.
     fn card(&self) -> Option<Card> {
-        if !self.tone.carded() {
+        let key = &self.cells.first()?.key;
+        let reading = Reading::parse(key)?;
+        if reading.metric != argus_core::monitors::Metric::External && !self.tone.carded() {
             return None;
         }
-        let key = &self.cells.first()?.key;
-        let device = Reading::parse(key).and_then(|reading| reading.device);
-        Some((self.tone, device))
+        Some((self.tone, reading.device))
     }
 }
 

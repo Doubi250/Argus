@@ -322,6 +322,15 @@ pub fn execute(host: &Host, command: AppCommand) -> Result<AppReply, HostActionE
         AppCommand::ReleaseMemory { mode } => Ok(AppReply::MemoryReleased(
             commands::release_memory(host, mode),
         )),
+        AppCommand::SetPlugins(patch) => {
+            Ok(AppReply::Settings(commands::set_plugins(host, patch)?))
+        }
+        AppCommand::ReloadPlugins => Ok(AppReply::PluginsStatus(commands::reload_plugins(host))),
+        AppCommand::PluginsStatus => Ok(AppReply::PluginsStatus(commands::plugins_status(host))),
+        AppCommand::OpenPluginsDir => {
+            commands::open_plugins_dir(host)?;
+            Ok(AppReply::Unit)
+        }
         AppCommand::ClearHistory => {
             commands::clear_history(host)?;
             Ok(AppReply::Unit)

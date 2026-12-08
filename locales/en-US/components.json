@@ -42,7 +42,8 @@
       "gpu": "GPU",
       "disk": "Disk",
       "network": "Network",
-      "other": "Other"
+      "other": "Other",
+      "plugins": "Plugins"
     },
     "all": {
       "disk": "Smart disk display",
@@ -163,7 +164,13 @@
     },
     "read": "R",
     "write": "W",
-    "onDevice": "{device} {metric}"
+    "onDevice": "{device} {metric}",
+    "external": {
+      "name": "External plugin",
+      "short": "Plugin",
+      "option": "Plugin",
+      "tag": "Plugin"
+    }
   },
   "desktop": {
     "title": "Desktop monitor",
@@ -368,7 +375,8 @@
       "networkUnavailable": "Per-process network traffic data is unavailable.",
       "more": "More actions",
       "performance": "Open in Performance",
-      "history": "View history"
+      "history": "View history",
+      "pluginRefresh": "Refresh"
     },
     "swap": {
       "label": "Swap the order",

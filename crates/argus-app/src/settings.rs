@@ -19,6 +19,10 @@ use std::time::Duration;
 use argus_core::history::{HistoryDetail, HistoryLimit, HistoryOptions, RecordGroups, Recording};
 use argus_core::i18n::Locale;
 pub use argus_core::memory_release::{MemoryReleaseMode, MemoryReleaseSettings};
+pub use argus_core::plugins::{
+    CustomPluginProvider, CustomProviderKind, ExternalItem, ExternalLevel, ExternalSnapshot,
+    ExternalTone, MagpiePluginConfig, PluginProviderStatus, PluginsSettings, PluginsStatus,
+};
 use argus_core::rules::ProcessRule;
 pub use graphics::{GraphicsAdapter, SelectedAdapter, adapter_ordinals};
 pub use monitors::{DesktopMonitorPatch, TaskbarMonitorPatch, ThresholdsPatch};
@@ -281,6 +285,9 @@ pub struct Settings {
     /// Standard/deep working-set and standby memory reclamation settings.
     #[serde(deserialize_with = "lenient_monitor")]
     pub memory_release: MemoryReleaseSettings,
+    /// External telemetry plugin providers and built-in Magpie integration.
+    #[serde(deserialize_with = "lenient_monitor")]
+    pub plugins: PluginsSettings,
 }
 
 impl Default for Settings {
@@ -320,6 +327,7 @@ impl Default for Settings {
             hardware_acceleration: true,
             graphics_adapter: GraphicsAdapter::default(),
             memory_release: MemoryReleaseSettings::default(),
+            plugins: PluginsSettings::default(),
         }
     }
 }
@@ -354,6 +362,65 @@ impl MemoryReleasePatch {
         }
         if let Some(exclusions) = self.exclusions {
             settings.exclusions = exclusions;
+        }
+        *settings = std::mem::take(settings).sanitized();
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct MagpiePluginPatch {
+    pub enabled: Option<bool>,
+    pub base_url: Option<String>,
+    pub poll_seconds: Option<u32>,
+    pub show_remaining: Option<bool>,
+    pub show_today_usage: Option<bool>,
+    pub show_usage_cost: Option<bool>,
+    pub show_concurrency: Option<bool>,
+    pub include_accounts: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginsPatch {
+    pub enabled: Option<bool>,
+    pub magpie: Option<MagpiePluginPatch>,
+    pub providers: Option<Vec<CustomPluginProvider>>,
+}
+
+impl PluginsPatch {
+    pub fn apply(self, settings: &mut PluginsSettings) {
+        if let Some(enabled) = self.enabled {
+            settings.enabled = enabled;
+        }
+        if let Some(magpie) = self.magpie {
+            if let Some(enabled) = magpie.enabled {
+                settings.magpie.enabled = enabled;
+            }
+            if let Some(base_url) = magpie.base_url {
+                settings.magpie.base_url = base_url;
+            }
+            if let Some(poll_seconds) = magpie.poll_seconds {
+                settings.magpie.poll_seconds = poll_seconds;
+            }
+            if let Some(show_remaining) = magpie.show_remaining {
+                settings.magpie.show_remaining = show_remaining;
+            }
+            if let Some(show_today_usage) = magpie.show_today_usage {
+                settings.magpie.show_today_usage = show_today_usage;
+            }
+            if let Some(show_usage_cost) = magpie.show_usage_cost {
+                settings.magpie.show_usage_cost = show_usage_cost;
+            }
+            if let Some(show_concurrency) = magpie.show_concurrency {
+                settings.magpie.show_concurrency = show_concurrency;
+            }
+            if let Some(include_accounts) = magpie.include_accounts {
+                settings.magpie.include_accounts = include_accounts;
+            }
+        }
+        if let Some(providers) = self.providers {
+            settings.providers = providers;
         }
         *settings = std::mem::take(settings).sanitized();
     }
@@ -496,6 +563,7 @@ impl Settings {
         // nowhere.
         self.thresholds = std::mem::take(&mut self.thresholds).sanitized();
         self.memory_release = std::mem::take(&mut self.memory_release).sanitized();
+        self.plugins = std::mem::take(&mut self.plugins).sanitized();
     }
 
     /// The sampler's cadences while minimized and while in the tray.

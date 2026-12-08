@@ -42,7 +42,8 @@
       "gpu": "GPU",
       "disk": "디스크",
       "network": "네트워크",
-      "other": "기타"
+      "other": "기타",
+      "plugins": "외부 플러그인"
     },
     "all": {
       "disk": "전체 디스크 요약",
@@ -163,7 +164,13 @@
     },
     "read": "R",
     "write": "W",
-    "onDevice": "{device} {metric}"
+    "onDevice": "{device} {metric}",
+    "external": {
+      "name": "외부 플러그인",
+      "short": "플러그인",
+      "option": "플러그인",
+      "tag": "플러그인"
+    }
   },
   "desktop": {
     "title": "데스크톱 모니터",
@@ -359,7 +366,8 @@
       "networkUnavailable": "프로세스별 네트워크 트래픽 데이터를 사용할 수 없습니다.",
       "more": "추가 작업",
       "performance": "성능에서 열기",
-      "history": "기록 보기"
+      "history": "기록 보기",
+      "pluginRefresh": "새로 고침"
     },
     "swap": {
       "label": "위아래 바꾸기",

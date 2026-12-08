@@ -18,6 +18,7 @@ mod data;
 mod fonts;
 mod hotkey;
 mod language;
+mod plugins;
 mod privilege;
 mod results;
 mod rules;
@@ -128,6 +129,13 @@ impl Desktop {
         self.request(
             crate::app_command::AppCommand::AiAccessStatus,
             Some(Answer::AiAccess),
+            crate::app_command::RequestMeta::default(),
+            window,
+            cx,
+        );
+        self.request(
+            crate::app_command::AppCommand::PluginsStatus,
+            Some(Answer::PluginsStatus),
             crate::app_command::RequestMeta::default(),
             window,
             cx,

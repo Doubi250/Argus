@@ -446,6 +446,25 @@
       "interval": "확인 간격",
       "everyMinutes": "{minutes}분마다",
       "skipForeground": "자동 정리 시 포그라운드 창 제외"
+    },
+    "plugins": {
+      "title": "외부 플러그인 및 Magpie",
+      "desc": "백그라운드에서 로컬 Magpie 게이트웨이와 플러그인 폴더의 사용자 지정 JSON 지표를 가져옵니다.",
+      "everySeconds": "{seconds}초마다",
+      "reload": "새로 고침",
+      "reloaded": "외부 플러그인 새로 고침을 시작했습니다.",
+      "openFolder": "플러그인 폴더 열기",
+      "disabled": "비활성화됨",
+      "itemsCount": "{count}개 항목",
+      "magpie": {
+        "enabled": "내장 Magpie 공급자 사용",
+        "poll": "폴링 간격",
+        "showRemaining": "할당량을 남은 백분율로 표시",
+        "showTodayUsage": "오늘 사용량 요약 표시",
+        "showUsageCost": "예상 비용 포함",
+        "showConcurrency": "현재 동시 실행 표시",
+        "url": "게이트웨이 URL"
+      }
     }
   },
   "rules": {

@@ -221,6 +221,8 @@ enum Ask {
     End(String, String),
     /// Trigger working-set or deep memory release without leaving the flyout.
     ReleaseMemory(argus_core::memory_release::MemoryReleaseMode),
+    /// Trigger immediate refresh of external plugin providers without leaving the flyout.
+    ReloadPlugins,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -792,6 +794,24 @@ impl Flyout {
             cx.notify();
             return;
         }
+        if let Ask::ReloadPlugins = ask {
+            let desktop = self.desktop.clone();
+            let handle = self.desktop_window;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = desktop.update(cx, |desktop, cx| {
+                        desktop.request(
+                            crate::app_command::AppCommand::ReloadPlugins,
+                            Some(Answer::PluginsStatus),
+                            crate::app_command::RequestMeta::default(),
+                            window,
+                            cx,
+                        );
+                    });
+                });
+            });
+            return;
+        }
         let host = self.host.clone();
         // A program's folder opens in Explorer, leaving the window as it is.
         let shows = !matches!(ask, Ask::Pause | Ask::Quit | Ask::Locate(_));
@@ -831,7 +851,8 @@ impl Flyout {
                     | Ask::Update
                     | Ask::Quit
                     | Ask::Taskbar(_)
-                    | Ask::ReleaseMemory(_) => {}
+                    | Ask::ReleaseMemory(_)
+                    | Ask::ReloadPlugins => {}
                 });
             });
         });

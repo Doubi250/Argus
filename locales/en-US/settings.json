@@ -455,6 +455,25 @@
       "interval": "Check interval",
       "everyMinutes": "Every {minutes} min",
       "skipForeground": "Skip foreground window on automatic release"
+    },
+    "plugins": {
+      "title": "External plugins & Magpie",
+      "desc": "Poll the local Magpie gateway and custom JSON manifests from the plugins folder for taskbar and desktop readings.",
+      "everySeconds": "Every {seconds} s",
+      "reload": "Reload plugins",
+      "reloaded": "External plugins refresh queued.",
+      "openFolder": "Open plugins folder",
+      "disabled": "Disabled",
+      "itemsCount": "{count} items",
+      "magpie": {
+        "enabled": "Enable built-in Magpie provider",
+        "poll": "Poll interval",
+        "showRemaining": "Show remaining quota percentage",
+        "showTodayUsage": "Show today's usage summary",
+        "showUsageCost": "Include estimated cost",
+        "showConcurrency": "Show active concurrency",
+        "url": "Gateway URL"
+      }
     }
   },
   "rules": {

@@ -740,6 +740,7 @@ mod tests {
             sessions: Vec::new(),
             leaks: Vec::new(),
             process_network: false,
+            external: Vec::new(),
         }
     }
 

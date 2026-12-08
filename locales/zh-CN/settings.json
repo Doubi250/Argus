@@ -446,6 +446,25 @@
       "interval": "检查间隔",
       "everyMinutes": "每 {minutes} 分钟",
       "skipForeground": "自动清理时跳过前台窗口"
+    },
+    "plugins": {
+      "title": "外部插件与 Magpie 指标",
+      "desc": "在后台拉取本地 Magpie 网关用量与额度，以及配置目录中的自定义 JSON 指标脚本。",
+      "everySeconds": "每 {seconds} 秒",
+      "reload": "立即刷新",
+      "reloaded": "已触发刷新外部插件数据。",
+      "openFolder": "打开插件目录",
+      "disabled": "已停用",
+      "itemsCount": "{count} 项指标",
+      "magpie": {
+        "enabled": "启用内置 Magpie 数据源",
+        "poll": "轮询间隔",
+        "showRemaining": "额度显示剩余百分比（关闭则显示已用）",
+        "showTodayUsage": "显示今日用量总览",
+        "showUsageCost": "用量附带预估费用",
+        "showConcurrency": "显示当前请求并发",
+        "url": "网关地址"
+      }
     }
   },
   "rules": {

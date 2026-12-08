@@ -101,7 +101,7 @@ pub fn query_standby_bytes(page: u64, total: u64) -> Option<u64> {
 }
 
 /// Issues a `SYSTEM_MEMORY_LIST_COMMAND` via `NtSetSystemInformation`.
-pub fn set_system_memory_list_command(mut command: i32) -> Result<(), crate::error::ActionError> {
+pub fn set_system_memory_list_command(mut command: i32) -> Result<(), i32> {
     let status = unsafe {
         NtSetSystemInformation(
             SYSTEM_MEMORY_LIST_INFORMATION,
@@ -110,14 +110,10 @@ pub fn set_system_memory_list_command(mut command: i32) -> Result<(), crate::err
         )
     };
     if status.is_ok() {
-        return Ok(());
+        Ok(())
+    } else {
+        Err(status.0)
     }
-    if status.0 == STATUS_PRIVILEGE_NOT_HELD || status.0 == STATUS_ACCESS_DENIED {
-        return Err(crate::error::ActionError::AccessDenied);
-    }
-    Err(crate::error::ActionError::Os {
-        code: status.0 as u32,
-    })
 }
 
 pub const SYSTEM_STORE_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(109);

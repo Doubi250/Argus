@@ -62,6 +62,7 @@ pub(in crate::frontend) fn polled(command: &str) -> bool {
             | "task_manager_status"
             | "privileged_service_status"
             | "ai_access_status"
+            | "plugins_status"
             | "update_status"
             | "rule_stats"
     )

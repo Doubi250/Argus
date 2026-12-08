@@ -424,6 +424,25 @@
       "interval": "檢查間隔",
       "everyMinutes": "每 {minutes} 分鐘",
       "skipForeground": "自動清理時略過前景視窗"
+    },
+    "plugins": {
+      "title": "外部外掛與 Magpie 指標",
+      "desc": "在背景擷取本機 Magpie 閘道用量與額度，以及設定目錄中的自訂 JSON 指標腳本。",
+      "everySeconds": "每 {seconds} 秒",
+      "reload": "立即重新整理",
+      "reloaded": "已觸發重新整理外部外掛資料。",
+      "openFolder": "開啟外掛目錄",
+      "disabled": "已停用",
+      "itemsCount": "{count} 項指標",
+      "magpie": {
+        "enabled": "啟用內建 Magpie 資料來源",
+        "poll": "輪詢間隔",
+        "showRemaining": "額度顯示剩餘百分比（關閉則顯示已用）",
+        "showTodayUsage": "顯示今日用量總覽",
+        "showUsageCost": "用量附帶預估費用",
+        "showConcurrency": "顯示目前請求並行數",
+        "url": "閘道位址"
+      }
     }
   },
   "rules": {

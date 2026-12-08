@@ -286,5 +286,38 @@
     "notReady": "Administrator startup authorization is not ready.",
     "taskRejected": "Windows Task Scheduler could not create the administrator startup task, so administrator startup is not enabled. Scheduled task protection in security software such as 360 may be responsible. Check the corresponding block log; if it identifies an Argus operation, allow this change and retry. If no matching record exists, provide the Argus diagnostic log.",
     "revokedRestartFailed": "Administrator startup authorization was revoked. This process still has administrator permissions; exit and reopen Argus to run with standard permissions."
+  },
+  "plugins": {
+    "magpie": {
+      "todayName": "Today's Magpie usage",
+      "concurrencyShort": "Queue",
+      "concurrencyName": "Magpie concurrency",
+      "quotaLabel": "{provider} quota",
+      "detail": {
+        "requests": "Requests",
+        "tokens": "Tokens",
+        "inputOutput": "Input / Output",
+        "cacheRead": "Cache read",
+        "errors": "Errors",
+        "cost": "Est. cost",
+        "lastModel": "Last model",
+        "activeRequests": "Active requests",
+        "activeTools": "Active tools",
+        "waiting": "Waiting",
+        "plan": "Plan",
+        "user": "Account",
+        "balance": "Balance",
+        "used": "{value} used",
+        "remaining": "{value} left",
+        "unlimited": "Unlimited",
+        "resetInMinutes": "Resets in {minutes}m",
+        "resetInHours": "Resets in {hours}h {minutes}m",
+        "resetInDays": "Resets in {days}d {hours}h",
+        "usedShort": "Used: {value}",
+        "remainingShort": "Remaining: {value}",
+        "requestsValue": "{calls}",
+        "tokensPair": "{input} / {output}"
+      }
+    }
   }
 }

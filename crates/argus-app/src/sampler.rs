@@ -3,8 +3,9 @@
 
 use std::io;
 use std::path::PathBuf;
-#[cfg(any(windows, test))]
 use std::sync::Arc;
+#[cfg(any(windows, test))]
+use std::sync::RwLock;
 #[cfg(any(windows, test))]
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::{self, Sender};
@@ -94,6 +95,8 @@ pub enum Control {
         dir: PathBuf,
         keep_observation: bool,
     },
+    /// Starts or updates the external plugin snapshot source read at each tick.
+    SetExternalSource(Arc<std::sync::RwLock<argus_core::plugins::ExternalSnapshot>>),
     Watch(
         PathBuf,
         WatchAction,
@@ -452,6 +455,9 @@ impl Sampler {
                 let mut minimized = BACKGROUND_INTERVAL;
                 let mut tray = BACKGROUND_INTERVAL;
                 let mut paused = false;
+                let mut external_source: Option<
+                    Arc<RwLock<argus_core::plugins::ExternalSnapshot>>,
+                > = None;
                 let mut schedule = Schedule::new(Instant::now(), interval);
                 let mut last_cache_sweep = Instant::now();
                 // Both immediately sampled and deferred actions need an
@@ -559,6 +565,10 @@ impl Sampler {
                             let _ = reply.send(watch.action(dir, action));
                             continue;
                         }
+                        Ok(Control::SetExternalSource(source)) => {
+                            external_source = Some(source);
+                            continue;
+                        }
                         Err(RecvTimeoutError::Timeout) => false,
                         Err(RecvTimeoutError::Disconnected) => return,
                     };
@@ -592,6 +602,13 @@ impl Sampler {
                     }
                     let logical_cpus = snapshot.system.logical_cpus;
                     power.apply(&mut snapshot.processes, logical_cpus, Instant::now());
+                    if let Some(source) = &external_source {
+                        snapshot.external = source
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .items
+                            .clone();
+                    }
                     let snapshot = builder.seal();
                     rules.observe(&snapshot.processes);
                     if let Some(recorder) = &mut history {

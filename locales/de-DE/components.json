@@ -42,7 +42,8 @@
       "gpu": "GPU",
       "disk": "Laufwerk",
       "network": "Netzwerk",
-      "other": "Sonstiges"
+      "other": "Sonstiges",
+      "plugins": "Plugins"
     },
     "all": {
       "disk": "Datenträger (smart)",
@@ -163,7 +164,13 @@
     },
     "read": "L",
     "write": "S",
-    "onDevice": "{device} {metric}"
+    "onDevice": "{device} {metric}",
+    "external": {
+      "name": "Externes Plugin",
+      "short": "Plugin",
+      "option": "Plugin",
+      "tag": "Plugin"
+    }
   },
   "desktop": {
     "title": "Desktopanzeige",
@@ -368,7 +375,8 @@
       "networkUnavailable": "Für den Netzwerkverkehr pro Prozess sind keine Daten verfügbar.",
       "more": "Weitere Aktionen",
       "performance": "In Leistung öffnen",
-      "history": "Verlauf anzeigen"
+      "history": "Verlauf anzeigen",
+      "pluginRefresh": "Aktualisieren"
     },
     "swap": {
       "label": "Reihenfolge tauschen",

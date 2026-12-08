@@ -446,6 +446,25 @@
       "interval": "確認間隔",
       "everyMinutes": "{minutes} 分ごと",
       "skipForeground": "自動実行時にフォアグラウンドウィンドウを除外"
+    },
+    "plugins": {
+      "title": "外部プラグインと Magpie",
+      "desc": "バックグラウンドでローカル Magpie ゲートウェイとプラグインフォルダーのカスタム JSON 指標を取得します。",
+      "everySeconds": "{seconds} 秒ごと",
+      "reload": "今すぐ更新",
+      "reloaded": "外部プラグインの更新を開始しました。",
+      "openFolder": "プラグインフォルダーを開く",
+      "disabled": "無効",
+      "itemsCount": "{count} 項目",
+      "magpie": {
+        "enabled": "内蔵 Magpie プロバイダーを有効化",
+        "poll": "取得間隔",
+        "showRemaining": "クォータを残量％で表示",
+        "showTodayUsage": "本日の使用量を表示",
+        "showUsageCost": "推定コストを表示",
+        "showConcurrency": "同時実行数を表示",
+        "url": "ゲートウェイ URL"
+      }
     }
   },
   "rules": {

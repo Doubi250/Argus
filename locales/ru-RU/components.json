@@ -42,7 +42,8 @@
       "gpu": "GPU",
       "disk": "Диск",
       "network": "Сеть",
-      "other": "Другое"
+      "other": "Другое",
+      "plugins": "Плагины"
     },
     "all": {
       "disk": "Умный показ дисков",
@@ -163,7 +164,13 @@
     },
     "read": "Ч",
     "write": "З",
-    "onDevice": "{device} {metric}"
+    "onDevice": "{device} {metric}",
+    "external": {
+      "name": "Внешний плагин",
+      "short": "Плагин",
+      "option": "Плагин",
+      "tag": "Плагин"
+    }
   },
   "desktop": {
     "title": "Монитор на рабочем столе",
@@ -374,7 +381,8 @@
       "networkUnavailable": "Данные о сетевом трафике отдельных процессов недоступны.",
       "more": "Другие действия",
       "performance": "Производительность",
-      "history": "История"
+      "history": "История",
+      "pluginRefresh": "Обновить"
     },
     "swap": {
       "label": "Поменять местами",

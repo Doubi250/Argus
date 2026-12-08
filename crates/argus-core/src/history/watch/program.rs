@@ -618,6 +618,7 @@ mod tests {
                 name: "same.exe".into(),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         watch.record(&unconfirmed).unwrap();
         assert_eq!(watch.view().unconfirmed, 1);
@@ -633,6 +634,7 @@ mod tests {
             leaks: Vec::new(),
             process_network: false,
             processes: Vec::new(),
+            ..Default::default()
         };
         watch.record(&snapshot).unwrap();
         assert!(!watch.active);
@@ -691,6 +693,7 @@ mod tests {
                     name: name.clone().into(),
                     ..Default::default()
                 }],
+                ..Default::default()
             })
             .unwrap();
             if exited {
@@ -751,6 +754,7 @@ mod tests {
                     ..Default::default()
                 })
                 .collect(),
+            ..Default::default()
         };
         watch.record(&snapshot(&[first_key])).unwrap();
         std::thread::sleep(Duration::from_millis((SAMPLE_MS * 2 + 1000) as u64));

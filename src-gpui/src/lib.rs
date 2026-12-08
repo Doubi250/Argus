@@ -21,6 +21,7 @@ mod memory_pressure;
 mod native_runtime;
 mod packaging;
 mod platform;
+mod plugins;
 mod regional;
 mod sampler;
 mod settings;
@@ -80,6 +81,7 @@ pub struct AppState {
     meta: Arc<MetaStore>,
     services: ServiceCatalog,
     rules: Arc<RuleRunner>,
+    pub(crate) plugins: Arc<argus_app::plugins::PluginManager>,
 }
 #[derive(Default)]
 pub struct Latest(pub RwLock<Option<Arc<Snapshot>>>);
@@ -293,6 +295,18 @@ pub fn run() -> anyhow::Result<()> {
     let task_manager_start =
         argus_service::taskmgr::ready::queue(&std::env::args().collect::<Vec<_>>());
     options.hidden |= task_manager_start;
+    let plugins_dir = paths.app_config_dir()?.join("plugins");
+    let plugins = if !options.test && options.fixture.is_none() {
+        let manager = Arc::new(argus_app::plugins::PluginManager::spawn(
+            initial_settings.plugins.clone(),
+            plugins_dir,
+            Arc::new(plugins::ReqwestPluginHttpClient::new()),
+        ));
+        sampler.send(Control::SetExternalSource(manager.source()));
+        manager
+    } else {
+        Arc::new(argus_app::plugins::PluginManager::inactive(plugins_dir))
+    };
     let app_state = AppState {
         sampler,
         elevated,
@@ -300,6 +314,7 @@ pub fn run() -> anyhow::Result<()> {
         meta,
         services: ServiceCatalog::default(),
         rules,
+        plugins,
     };
     let local_data = paths.app_local_data_dir()?;
     let saved = settings.get();
@@ -443,6 +458,7 @@ pub(crate) fn exit_now(host: &Host) -> ! {
 pub fn shutdown_all(host: &native_runtime::HostServices) {
     automation::shutdown();
     flush_settings(host);
+    host.app().plugins.shutdown();
     host.app().sampler.shutdown();
     shell::shutdown(host);
     instance::shutdown(host);

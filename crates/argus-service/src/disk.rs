@@ -229,6 +229,7 @@ mod tests {
             sessions: Vec::new(),
             leaks: Vec::new(),
             process_network: false,
+            external: Vec::new(),
         };
         client.enrich(&mut snapshot, Duration::from_secs(1));
         wait_entered.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -265,6 +266,7 @@ mod tests {
             sessions: Vec::new(),
             leaks: Vec::new(),
             process_network: false,
+            external: Vec::new(),
         }
     }
 

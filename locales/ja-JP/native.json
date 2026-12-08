@@ -285,5 +285,38 @@
     "notReady": "管理者起動権限が準備されていません。",
     "taskRejected": "Windows タスク スケジューラで管理者起動用のタスクを作成できなかったため、管理者としての実行は有効になっていません。360 などのセキュリティ ソフトウェアのタスク保護が原因の可能性があります。対応するブロック記録を確認し、Argus の操作であることを確認してから変更を許可し、再試行してください。該当する記録がない場合は、Argus の診断ログを提供してください。",
     "revokedRestartFailed": "管理者としての起動許可を取り消しました。このプロセスは引き続き管理者権限で動作しています。Argus を終了して再度開くと、標準権限で起動します。"
+  },
+  "plugins": {
+    "magpie": {
+      "todayName": "本日の Magpie 使用量",
+      "concurrencyShort": "同時",
+      "concurrencyName": "Magpie 同時実行",
+      "quotaLabel": "{provider} クォータ",
+      "detail": {
+        "requests": "リクエスト",
+        "tokens": "合計トークン",
+        "inputOutput": "入力 / 出力",
+        "cacheRead": "キャッシュ読込",
+        "errors": "エラー",
+        "cost": "推定コスト",
+        "lastModel": "直近モデル",
+        "activeRequests": "処理中リクエスト",
+        "activeTools": "実行中ツール",
+        "waiting": "待機中",
+        "plan": "プラン",
+        "user": "アカウント",
+        "balance": "残高",
+        "used": "{value} 使用",
+        "remaining": "残り {value}",
+        "unlimited": "無制限",
+        "resetInMinutes": "{minutes} 分後にリセット",
+        "resetInHours": "{hours} 時間 {minutes} 分後にリセット",
+        "resetInDays": "{days} 日 {hours} 時間後にリセット",
+        "usedShort": "使用：{value}",
+        "remainingShort": "残り：{value}",
+        "requestsValue": "{calls}",
+        "tokensPair": "{input} / {output}"
+      }
+    }
   }
 }

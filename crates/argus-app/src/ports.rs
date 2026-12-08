@@ -129,3 +129,13 @@ pub trait PrivilegeRouter: Send + Sync {
     fn kernel_sensors_diagnostic_status(&self) -> String;
     fn find_handle_lockers(&self, paths: Vec<String>) -> HandleReport;
 }
+
+/// Port for external plugin providers that fetch JSON over HTTP(S).
+pub trait PluginHttpClient: Send + Sync + 'static {
+    fn get_text(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        timeout: std::time::Duration,
+    ) -> Result<String, String>;
+}

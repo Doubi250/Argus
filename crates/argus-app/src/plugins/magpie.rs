@@ -1,0 +1,698 @@
+//! Built-in Magpie local gateway plugin provider.
+//!
+//! Queries `/v1/magpie/quotas?kept=1` (always with `?kept=1`), and optionally
+//! `/v1/magpie/usage/requests?period=today&limit=1` and
+//! `/v1/magpie/concurrency`.
+
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use argus_core::plugins::{ExternalItem, ExternalLevel, ExternalTone, MagpiePluginConfig};
+use argus_core::tr;
+use serde::Deserialize;
+
+use crate::ports::PluginHttpClient;
+
+const TIMEOUT: Duration = Duration::from_secs(4);
+const PROVIDER_ID: &str = "magpie";
+const PROVIDER_NAME: &str = "Magpie";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct QuotaList {
+    data: Vec<QuotaEntry>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct QuotaEntry {
+    provider: String,
+    name: String,
+    plan: Option<String>,
+    user: Option<String>,
+    windows: Vec<QuotaWindow>,
+    balance: Option<f64>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct QuotaWindow {
+    name: String,
+    used: Option<f64>,
+    remaining: Option<f64>,
+    resets_at: Option<serde_json::Value>,
+    unlimited: Option<bool>,
+    display: Option<String>,
+    text: Option<String>,
+    balance: Option<f64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct UsageResponse {
+    total: u64,
+    rows: Vec<UsageRow>,
+    series: Vec<UsageBucket>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct UsageRow {
+    model: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct UsageBucket {
+    calls: u64,
+    errors: u64,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    reasoning: u64,
+    cost: f64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ConcurrencyResponse {
+    active: Vec<serde_json::Value>,
+    requests: Option<u64>,
+    tools: Option<u64>,
+    waiting: Option<u64>,
+}
+
+/// Polls configured Magpie endpoints and returns `(items, overall_error)`.
+pub fn poll_magpie(
+    config: &MagpiePluginConfig,
+    http: &dyn PluginHttpClient,
+) -> (Vec<ExternalItem>, Option<String>) {
+    let base = config.base_url.trim_end_matches('/');
+    let mut items = Vec::new();
+    let mut errors = Vec::new();
+
+    if config.show_today_usage {
+        let url = format!("{base}/v1/magpie/usage/requests?period=today&limit=1");
+        match http.get_text(&url, &[], TIMEOUT) {
+            Ok(body) => match parse_today_usage(&body, config.show_usage_cost) {
+                Ok(item) => items.push(item),
+                Err(err) => errors.push(err),
+            },
+            Err(err) => errors.push(err),
+        }
+    }
+
+    if config.show_concurrency {
+        let url = format!("{base}/v1/magpie/concurrency");
+        match http.get_text(&url, &[], TIMEOUT) {
+            Ok(body) => match parse_concurrency(&body) {
+                Ok(item) => items.push(item),
+                Err(err) => errors.push(err),
+            },
+            Err(err) => errors.push(err),
+        }
+    }
+
+    // Always pass ?kept=1 so Magpie never refreshes upstream quota endpoints unexpectedly.
+    let quotas_url = format!("{base}/v1/magpie/quotas?kept=1");
+    match http.get_text(&quotas_url, &[], TIMEOUT) {
+        Ok(body) => match parse_quotas(&body, config.show_remaining, &config.include_accounts) {
+            Ok(quota_items) => items.extend(quota_items),
+            Err(err) => errors.push(err),
+        },
+        Err(err) => errors.push(err),
+    }
+
+    let summary_error = if items.is_empty() && !errors.is_empty() {
+        Some(errors.remove(0))
+    } else {
+        errors.into_iter().next()
+    };
+    (items, summary_error)
+}
+
+pub fn format_compact_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000_000 {
+        format!("{:.2}B", tokens as f64 / 1_000_000_000.0)
+    } else if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}K", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
+}
+
+pub fn parse_today_usage(json: &str, show_cost: bool) -> Result<ExternalItem, String> {
+    let parsed: UsageResponse = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut calls = 0u64;
+    let mut errors = 0u64;
+    let mut input = 0u64;
+    let mut output = 0u64;
+    let mut cache_read = 0u64;
+    let mut cache_write = 0u64;
+    let mut reasoning = 0u64;
+    let mut cost = 0.0f64;
+
+    for b in &parsed.series {
+        calls = calls.saturating_add(b.calls);
+        errors = errors.saturating_add(b.errors);
+        input = input.saturating_add(b.input);
+        output = output.saturating_add(b.output);
+        cache_read = cache_read.saturating_add(b.cache_read);
+        cache_write = cache_write.saturating_add(b.cache_write);
+        reasoning = reasoning.saturating_add(b.reasoning);
+        if b.cost.is_finite() {
+            cost += b.cost;
+        }
+    }
+    if calls == 0 {
+        calls = parsed.total;
+    }
+
+    let total_tokens = input
+        .saturating_add(output)
+        .saturating_add(cache_read)
+        .saturating_add(cache_write)
+        .saturating_add(reasoning);
+    let compact = format_compact_tokens(total_tokens);
+    let value = if show_cost && cost > 0.0 {
+        format!("{compact} ${cost:.2}")
+    } else {
+        compact
+    };
+
+    let mut details = vec![
+        (
+            tr!("plugins.magpie.detail.requests"),
+            tr!("plugins.magpie.detail.requestsValue", calls = calls),
+        ),
+        (
+            tr!("plugins.magpie.detail.tokens"),
+            format_compact_tokens(total_tokens),
+        ),
+        (
+            tr!("plugins.magpie.detail.inputOutput"),
+            tr!(
+                "plugins.magpie.detail.tokensPair",
+                input = format_compact_tokens(input),
+                output = format_compact_tokens(output)
+            ),
+        ),
+    ];
+    if cache_read > 0 {
+        details.push((
+            tr!("plugins.magpie.detail.cacheRead"),
+            format_compact_tokens(cache_read),
+        ));
+    }
+    if errors > 0 {
+        details.push((tr!("plugins.magpie.detail.errors"), errors.to_string()));
+    }
+    if show_cost || cost > 0.0 {
+        details.push((tr!("plugins.magpie.detail.cost"), format!("${cost:.4}")));
+    }
+    if let Some(model) = parsed
+        .rows
+        .first()
+        .and_then(|row| row.model.as_deref())
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
+        details.push((tr!("plugins.magpie.detail.lastModel"), model.to_owned()));
+    }
+
+    Ok(ExternalItem {
+        id: "magpie:today".into(),
+        provider: PROVIDER_ID.into(),
+        provider_name: PROVIDER_NAME.into(),
+        label: PROVIDER_NAME.into(),
+        name: tr!("plugins.magpie.todayName"),
+        value,
+        widest: if show_cost {
+            "888.8M $88.88".into()
+        } else {
+            "888.8M".into()
+        },
+        tone: ExternalTone::Plugin,
+        level: if errors > 0 && calls > 0 && errors * 4 >= calls {
+            ExternalLevel::High
+        } else {
+            ExternalLevel::Normal
+        },
+        tooltip: Some(format!("{PROVIDER_NAME} · {calls}")),
+        details,
+        history_value: None,
+        history: Vec::new(),
+    })
+}
+
+pub fn parse_concurrency(json: &str) -> Result<ExternalItem, String> {
+    let parsed: ConcurrencyResponse = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let requests = parsed.requests.unwrap_or(parsed.active.len() as u64);
+    let tools = parsed.tools.unwrap_or(0);
+    let waiting = parsed.waiting.unwrap_or(0);
+    let value = if waiting > 0 {
+        format!("{requests}+{waiting}")
+    } else {
+        requests.to_string()
+    };
+
+    Ok(ExternalItem {
+        id: "magpie:concurrency".into(),
+        provider: PROVIDER_ID.into(),
+        provider_name: PROVIDER_NAME.into(),
+        label: tr!("plugins.magpie.concurrencyShort"),
+        name: tr!("plugins.magpie.concurrencyName"),
+        value,
+        widest: "88+88".into(),
+        tone: ExternalTone::Plugin,
+        level: if waiting > 0 {
+            ExternalLevel::High
+        } else {
+            ExternalLevel::Normal
+        },
+        tooltip: None,
+        details: vec![
+            (
+                tr!("plugins.magpie.detail.activeRequests"),
+                requests.to_string(),
+            ),
+            (tr!("plugins.magpie.detail.activeTools"), tools.to_string()),
+            (tr!("plugins.magpie.detail.waiting"), waiting.to_string()),
+        ],
+        history_value: None,
+        history: Vec::new(),
+    })
+}
+
+fn title_case_provider(provider: &str) -> String {
+    let mut chars = provider.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn clipped_label(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_owned()
+    } else {
+        text.chars().take(max_chars).collect()
+    }
+}
+
+fn account_matches(filter: &[String], key: &str, provider: &str, name: &str) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    let key_l = key.to_ascii_lowercase();
+    let prov_l = provider.to_ascii_lowercase();
+    let name_l = name.to_ascii_lowercase();
+    filter.iter().any(|pattern| {
+        let p = pattern.trim().to_ascii_lowercase();
+        !p.is_empty() && (key_l == p || prov_l == p || name_l == p || key_l.contains(&p))
+    })
+}
+
+fn window_used_percent(window: &QuotaWindow) -> Option<f64> {
+    if window.unlimited == Some(true) {
+        return Some(0.0);
+    }
+    if let Some(used) = window.used.filter(|v| v.is_finite()) {
+        return Some(used.clamp(0.0, 100.0));
+    }
+    window
+        .remaining
+        .filter(|v| v.is_finite())
+        .map(|rem| (100.0 - rem).clamp(0.0, 100.0))
+}
+
+fn format_reset_hint(value: &serde_json::Value) -> Option<String> {
+    let target_unix_secs: i64 = match value {
+        serde_json::Value::String(s) => {
+            time::OffsetDateTime::parse(s.trim(), &time::format_description::well_known::Rfc3339)
+                .ok()?
+                .unix_timestamp()
+        }
+        serde_json::Value::Number(n) => {
+            let raw = n.as_i64()?;
+            if raw > 10_000_000_000 {
+                raw / 1000
+            } else {
+                raw
+            }
+        }
+        _ => return None,
+    };
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let delta = target_unix_secs - now_secs;
+    if delta <= 0 {
+        return None;
+    }
+    let minutes = (delta / 60).max(1);
+    if minutes < 60 {
+        Some(tr!(
+            "plugins.magpie.detail.resetInMinutes",
+            minutes = minutes
+        ))
+    } else if minutes < 24 * 60 {
+        Some(tr!(
+            "plugins.magpie.detail.resetInHours",
+            hours = minutes / 60,
+            minutes = minutes % 60
+        ))
+    } else {
+        Some(tr!(
+            "plugins.magpie.detail.resetInDays",
+            days = minutes / (24 * 60),
+            hours = (minutes % (24 * 60)) / 60
+        ))
+    }
+}
+
+pub fn parse_quotas(
+    json: &str,
+    show_remaining: bool,
+    include_accounts: &[String],
+) -> Result<Vec<ExternalItem>, String> {
+    let parsed: QuotaList = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut provider_counts: HashMap<String, usize> = HashMap::new();
+    for entry in &parsed.data {
+        let usable = entry
+            .windows
+            .iter()
+            .any(|w| window_used_percent(w).is_some())
+            || entry.balance.is_some();
+        if usable {
+            *provider_counts
+                .entry(entry.provider.to_ascii_lowercase())
+                .or_insert(0) += 1;
+        }
+    }
+
+    let mut items = Vec::new();
+    for entry in parsed.data {
+        let provider_raw = entry.provider.trim();
+        if provider_raw.is_empty() {
+            continue;
+        }
+        let name_raw = entry.name.trim();
+        let account_key = if name_raw.is_empty() || name_raw.eq_ignore_ascii_case(provider_raw) {
+            provider_raw.to_owned()
+        } else {
+            format!("{provider_raw}:{name_raw}")
+        };
+        if !account_matches(include_accounts, &account_key, provider_raw, name_raw) {
+            continue;
+        }
+
+        let percent_windows: Vec<(&QuotaWindow, f64)> = entry
+            .windows
+            .iter()
+            .filter_map(|w| window_used_percent(w).map(|used| (w, used)))
+            .collect();
+        let balance = entry
+            .balance
+            .or_else(|| entry.windows.iter().find_map(|w| w.balance))
+            .filter(|v| v.is_finite());
+
+        if percent_windows.is_empty() && balance.is_none() {
+            continue;
+        }
+
+        let prov_title = title_case_provider(provider_raw);
+        let multiple = provider_counts
+            .get(&provider_raw.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
+            > 1;
+        let label = if multiple && !name_raw.is_empty() {
+            clipped_label(name_raw, 10)
+        } else {
+            clipped_label(&prov_title, 10)
+        };
+        let display_title = if name_raw.is_empty() || name_raw.eq_ignore_ascii_case(provider_raw) {
+            tr!("plugins.magpie.quotaLabel", provider = prov_title.clone())
+        } else {
+            format!("{prov_title} ({name_raw})")
+        };
+
+        let (value, widest, level, history_value) = if let Some((_, max_used)) = percent_windows
+            .iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .copied()
+        {
+            let shown = if show_remaining {
+                (100.0 - max_used).clamp(0.0, 100.0)
+            } else {
+                max_used
+            };
+            let level = if max_used >= 90.0 {
+                ExternalLevel::Critical
+            } else if max_used >= 75.0 {
+                ExternalLevel::High
+            } else {
+                ExternalLevel::Normal
+            };
+            (
+                format!("{shown:.0}%"),
+                "100%".into(),
+                level,
+                Some((shown / 100.0).clamp(0.0, 1.0) as f32),
+            )
+        } else if let Some(bal) = balance {
+            (
+                format!("${bal:.2}"),
+                "$888.88".into(),
+                ExternalLevel::Normal,
+                None,
+            )
+        } else {
+            continue;
+        };
+
+        let mut details = Vec::new();
+        if let Some(plan) = entry
+            .plan
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            details.push((tr!("plugins.magpie.detail.plan"), plan.to_owned()));
+        }
+        if let Some(user) = entry
+            .user
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            details.push((tr!("plugins.magpie.detail.user"), user.to_owned()));
+        }
+        if let Some(bal) = balance {
+            details.push((tr!("plugins.magpie.detail.balance"), format!("${bal:.2}")));
+        }
+        for window in &entry.windows {
+            let win_name = if window.name.trim().is_empty() {
+                "Quota".to_owned()
+            } else {
+                window.name.trim().to_owned()
+            };
+            let text = if window.unlimited == Some(true) {
+                tr!("plugins.magpie.detail.unlimited")
+            } else if let Some(custom_text) = window
+                .display
+                .as_deref()
+                .or(window.text.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                custom_text.to_owned()
+            } else if let Some(used) = window_used_percent(window) {
+                let pct = if show_remaining {
+                    tr!(
+                        "plugins.magpie.detail.remaining",
+                        value = format!("{:.0}%", (100.0 - used).clamp(0.0, 100.0))
+                    )
+                } else {
+                    tr!("plugins.magpie.detail.used", value = format!("{used:.0}%"))
+                };
+                if let Some(reset) = window.resets_at.as_ref().and_then(format_reset_hint) {
+                    format!("{pct} · {reset}")
+                } else {
+                    pct
+                }
+            } else if let Some(bal) = window.balance.filter(|v| v.is_finite()) {
+                format!("${bal:.2}")
+            } else {
+                continue;
+            };
+            details.push((win_name, text));
+        }
+
+        let mut tooltip_parts = Vec::new();
+        if let Some((_, max_used)) = percent_windows
+            .iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .copied()
+        {
+            let shown = if show_remaining {
+                tr!(
+                    "plugins.magpie.detail.remainingShort",
+                    value = format!("{:.0}%", (100.0 - max_used).clamp(0.0, 100.0))
+                )
+            } else {
+                tr!(
+                    "plugins.magpie.detail.usedShort",
+                    value = format!("{max_used:.0}%")
+                )
+            };
+            tooltip_parts.push(shown);
+        }
+        if let Some(err) = entry
+            .error
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            tooltip_parts.push(err.to_owned());
+        }
+
+        items.push(ExternalItem {
+            id: format!("magpie:quota:{account_key}"),
+            provider: PROVIDER_ID.into(),
+            provider_name: PROVIDER_NAME.into(),
+            label,
+            name: display_title,
+            value,
+            widest,
+            tone: ExternalTone::Plugin,
+            level,
+            tooltip: (!tooltip_parts.is_empty()).then(|| tooltip_parts.join(" · ")),
+            details,
+            history_value,
+            history: Vec::new(),
+        });
+    }
+
+    Ok(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_today_usage_and_cost() {
+        let payload = r#"{
+            "period": "today",
+            "total": 3,
+            "rows": [{ "model": "claude-sonnet-4-5" }],
+            "series": [
+                { "calls": 2, "errors": 0, "input": 1000000, "output": 500000, "cache_read": 2500000, "cost": 1.25 },
+                { "calls": 1, "errors": 1, "input": 200000, "output": 50000, "cache_read": 0, "cost": 0.25 }
+            ]
+        }"#;
+        let item = parse_today_usage(payload, false).unwrap();
+        assert_eq!(item.id, "magpie:today");
+        assert_eq!(item.value, "4.2M");
+        assert_eq!(item.level, ExternalLevel::High);
+        assert!(item.details.iter().any(|(_, v)| v == "claude-sonnet-4-5"));
+
+        let with_cost = parse_today_usage(payload, true).unwrap();
+        assert_eq!(with_cost.value, "4.2M $1.50");
+    }
+
+    #[test]
+    fn parses_concurrency_payload() {
+        let payload = r#"{"active": [{}, {}], "requests": 2, "tools": 3, "waiting": 1}"#;
+        let item = parse_concurrency(payload).unwrap();
+        assert_eq!(item.id, "magpie:concurrency");
+        assert_eq!(item.value, "2+1");
+        assert_eq!(item.level, ExternalLevel::High);
+    }
+
+    #[test]
+    fn parses_quotas_remaining_and_disambiguates_multiple_accounts() {
+        let payload = r#"{
+            "object": "list",
+            "data": [
+                {
+                    "provider": "claude",
+                    "name": "work",
+                    "plan": "Max",
+                    "windows": [
+                        { "name": "5h", "used": 80.0, "remaining": 20.0 }
+                    ]
+                },
+                {
+                    "provider": "claude",
+                    "name": "personal",
+                    "windows": [
+                        { "name": "5h", "used": 95.0 }
+                    ]
+                },
+                {
+                    "provider": "deepseek",
+                    "name": "",
+                    "balance": 12.345
+                },
+                {
+                    "provider": "broken",
+                    "name": "offline",
+                    "error": "timeout"
+                }
+            ]
+        }"#;
+        let used = parse_quotas(payload, false, &[]).unwrap();
+        assert_eq!(used.len(), 3);
+        assert_eq!(used[0].id, "magpie:quota:claude:work");
+        assert_eq!(used[0].label, "work");
+        assert_eq!(used[0].value, "80%");
+        assert_eq!(used[0].level, ExternalLevel::High);
+        assert_eq!(used[0].history_value, Some(0.8));
+
+        assert_eq!(used[1].id, "magpie:quota:claude:personal");
+        assert_eq!(used[1].value, "95%");
+        assert_eq!(used[1].level, ExternalLevel::Critical);
+
+        assert_eq!(used[2].id, "magpie:quota:deepseek");
+        assert_eq!(used[2].value, "$12.35");
+
+        let remaining = parse_quotas(payload, true, &["personal".into()]).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].value, "5%");
+        assert_eq!(remaining[0].history_value, Some(0.05));
+    }
+
+    #[test]
+    fn poll_magpie_always_requests_kept_one_on_quotas() {
+        struct RecordingHttp(std::sync::Mutex<Vec<String>>);
+        impl PluginHttpClient for RecordingHttp {
+            fn get_text(
+                &self,
+                url: &str,
+                _headers: &[(String, String)],
+                _timeout: Duration,
+            ) -> Result<String, String> {
+                self.0.lock().unwrap().push(url.to_owned());
+                if url.contains("/quotas") {
+                    Ok(r#"{"object":"list","data":[]}"#.into())
+                } else {
+                    Ok(r#"{"total":0,"series":[],"rows":[]}"#.into())
+                }
+            }
+        }
+        let http = RecordingHttp(std::sync::Mutex::new(Vec::new()));
+        let cfg = MagpiePluginConfig::default();
+        let (_, err) = poll_magpie(&cfg, &http);
+        assert_eq!(err, None);
+        let urls = http.0.lock().unwrap().clone();
+        assert!(urls.iter().any(|u| u.ends_with("/v1/magpie/quotas?kept=1")));
+    }
+}

@@ -34,7 +34,10 @@ fn chip_list(kind: &str) -> String {
 /// A kind's place in `KINDS`: what its controls are told apart by,
 /// wherever it is arranged.
 fn stable(kind: &str) -> usize {
-    KINDS.iter().position(|(key, _)| *key == kind).unwrap_or(0)
+    KINDS
+        .iter()
+        .position(|(key, _)| *key == kind)
+        .unwrap_or(KINDS.len())
 }
 
 /// Where tests and the drag find a part of the panel.
@@ -473,8 +476,10 @@ impl Flyout {
                 })
                 .collect::<Vec<_>>()
         });
+        let draggable = KINDS.iter().any(|(k, _)| *k == kind.key);
         let keys = kinds
             .iter()
+            .filter(|kind| KINDS.iter().any(|(k, _)| *k == kind.key))
             .map(|kind| kind.key.to_owned())
             .collect::<Vec<_>>();
         let key = kind.key;
@@ -482,30 +487,34 @@ impl Flyout {
         let flyout = cx.entity().downgrade();
         let name = kind_name(div().id(("monitor-kind", id)), kind)
             .relative()
-            .child(record(&self.order, KIND_LIST, "name", kind.key))
-            .cursor_grab()
             .when(!tip.is_empty(), |name| {
                 name.tooltip(move |window, cx| widgets::tooltip(tip.clone(), window, cx))
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| this.order.press(event.position)),
-            )
-            .on_drag(Lifted, move |_, _, window, cx| {
-                let pointer = window.mouse_position();
-                let _ = flyout.update(cx, |this, cx| {
-                    let gap = ROW_GAP;
-                    this.order.take(
-                        KIND_LIST,
-                        "",
-                        key,
-                        Flow::Stack { gap },
-                        keys.clone(),
-                        pointer,
-                    );
-                    cx.notify();
-                });
-                cx.new(|_| Unseen)
+            .when(draggable, |name| {
+                name.child(record(&self.order, KIND_LIST, "name", kind.key))
+                    .cursor_grab()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            this.order.press(event.position)
+                        }),
+                    )
+                    .on_drag(Lifted, move |_, _, window, cx| {
+                        let pointer = window.mouse_position();
+                        let _ = flyout.update(cx, |this, cx| {
+                            let gap = ROW_GAP;
+                            this.order.take(
+                                KIND_LIST,
+                                "",
+                                key,
+                                Flow::Stack { gap },
+                                keys.clone(),
+                                pointer,
+                            );
+                            cx.notify();
+                        });
+                        cx.new(|_| Unseen)
+                    })
             });
         let row = row.child(
             div().flex().gap(px(8.)).child(name).child(

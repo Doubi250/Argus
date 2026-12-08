@@ -287,5 +287,38 @@
     "notReady": "La autorización para iniciar como administrador aún no está preparada.",
     "taskRejected": "El Programador de tareas de Windows no ha podido crear la tarea de inicio como administrador, por lo que este inicio no está activado. Puede deberse a la protección de tareas programadas de un programa de seguridad como 360. Revise el registro de bloqueos; si corresponde a una operación de Argus, permita el cambio y vuelva a intentarlo. Si no encuentra una entrada correspondiente, facilite el registro de diagnóstico de Argus.",
     "revokedRestartFailed": "Se ha revocado la autorización de inicio como administrador. Este proceso conserva los permisos de administrador; cierre y vuelva a abrir Argus para ejecutarlo con permisos estándar."
+  },
+  "plugins": {
+    "magpie": {
+      "todayName": "Uso de Magpie hoy",
+      "concurrencyShort": "Cola",
+      "concurrencyName": "Concurrencia de Magpie",
+      "quotaLabel": "Cuota de {provider}",
+      "detail": {
+        "requests": "Solicitudes",
+        "tokens": "Tokens totales",
+        "inputOutput": "Entrada / Salida",
+        "cacheRead": "Lectura caché",
+        "errors": "Errores",
+        "cost": "Coste est.",
+        "lastModel": "Último modelo",
+        "activeRequests": "Solicitudes activas",
+        "activeTools": "Herramientas activas",
+        "waiting": "En espera",
+        "plan": "Plan",
+        "user": "Cuenta",
+        "balance": "Saldo",
+        "used": "{value} usado",
+        "remaining": "{value} libre",
+        "unlimited": "Ilimitado",
+        "resetInMinutes": "Reinicio en {minutes} min",
+        "resetInHours": "Reinicio en {hours} h {minutes} min",
+        "resetInDays": "Reinicio en {days} d {hours} h",
+        "usedShort": "Usado: {value}",
+        "remainingShort": "Restante: {value}",
+        "requestsValue": "{calls}",
+        "tokensPair": "{input} / {output}"
+      }
+    }
   }
 }

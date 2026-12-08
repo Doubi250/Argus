@@ -39,6 +39,7 @@ fn main() {
                 sessions: Vec::new(),
                 leaks: Vec::new(),
                 process_network: false,
+                external: Vec::new(),
             };
             if let Some(collector) = &mut collector {
                 snapshot = collector.sample();
