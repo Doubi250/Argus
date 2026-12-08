@@ -475,7 +475,8 @@
         "showTodayUsage": "Afficher l'utilisation du jour",
         "showUsageCost": "Inclure le coût estimé",
         "showConcurrency": "Afficher la concurrence active",
-        "url": "URL de la passerelle"
+        "url": "URL de la passerelle",
+        "showRoute": "Afficher l'état du routage de la passerelle (Traffic)"
       }
     }
   },

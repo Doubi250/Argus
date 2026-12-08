@@ -223,6 +223,8 @@ impl Flyout {
             arrange_panel(&mut self.monitor.kinds, &lift);
             let choice = if lift.list == KIND_LIST {
                 TaskbarChoice::Kinds(keys)
+            } else if lift.list == chip_list("plugins") {
+                TaskbarChoice::External(keys)
             } else {
                 TaskbarChoice::Metrics(keys)
             };
@@ -449,7 +451,7 @@ impl Flyout {
             let keys = device
                 .options
                 .iter()
-                .map(|option| option.metric.to_owned())
+                .map(|option| option.metric.clone())
                 .collect::<Vec<_>>();
             let sortable = kind.sortable && keys.len() > 1;
             device
@@ -465,21 +467,19 @@ impl Flyout {
                             .rounded(px(6.))
                             .bg(p.accent.opacity(0.08))
                             .child(chip_face(div(), choice, kind.tone, p).invisible())
-                            .child(record(&self.order, &list, &part, choice.metric))
+                            .child(record(&self.order, &list, &part, &choice.metric))
                             .into_any_element()
                     } else {
                         let drag = sortable.then(|| (list.clone(), part.clone(), keys.clone()));
                         self.option_chip(choice, kind.tone, drag, p, cx)
                     };
-                    let offset = self.order.offset(&list, &part, choice.metric, now);
+                    let offset = self.order.offset(&list, &part, &choice.metric, now);
                     shift::shifted(chip, offset, 1.).into_any_element()
                 })
                 .collect::<Vec<_>>()
         });
-        let draggable = KINDS.iter().any(|(k, _)| *k == kind.key);
         let keys = kinds
             .iter()
-            .filter(|kind| KINDS.iter().any(|(k, _)| *k == kind.key))
             .map(|kind| kind.key.to_owned())
             .collect::<Vec<_>>();
         let key = kind.key;
@@ -490,31 +490,27 @@ impl Flyout {
             .when(!tip.is_empty(), |name| {
                 name.tooltip(move |window, cx| widgets::tooltip(tip.clone(), window, cx))
             })
-            .when(draggable, |name| {
-                name.child(record(&self.order, KIND_LIST, "name", kind.key))
-                    .cursor_grab()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, _| {
-                            this.order.press(event.position)
-                        }),
-                    )
-                    .on_drag(Lifted, move |_, _, window, cx| {
-                        let pointer = window.mouse_position();
-                        let _ = flyout.update(cx, |this, cx| {
-                            let gap = ROW_GAP;
-                            this.order.take(
-                                KIND_LIST,
-                                "",
-                                key,
-                                Flow::Stack { gap },
-                                keys.clone(),
-                                pointer,
-                            );
-                            cx.notify();
-                        });
-                        cx.new(|_| Unseen)
-                    })
+            .child(record(&self.order, KIND_LIST, "name", kind.key))
+            .cursor_grab()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| this.order.press(event.position)),
+            )
+            .on_drag(Lifted, move |_, _, window, cx| {
+                let pointer = window.mouse_position();
+                let _ = flyout.update(cx, |this, cx| {
+                    let gap = ROW_GAP;
+                    this.order.take(
+                        KIND_LIST,
+                        "",
+                        key,
+                        Flow::Stack { gap },
+                        keys.clone(),
+                        pointer,
+                    );
+                    cx.notify();
+                });
+                cx.new(|_| Unseen)
             });
         let row = row.child(
             div().flex().gap(px(8.)).child(name).child(
@@ -650,7 +646,7 @@ impl Flyout {
     ) -> AnyElement {
         let on = option.on;
         let tip = option.tip.clone();
-        let key = option.metric;
+        let key = option.metric.clone();
         let flyout = cx.entity().downgrade();
         let chip = self
             .pressable(
@@ -665,7 +661,7 @@ impl Flyout {
             .relative();
         let recorded = drag
             .as_ref()
-            .map(|(list, part, _)| record(&self.order, list, part, key));
+            .map(|(list, part, _)| record(&self.order, list, part, &key));
         chip_face(chip, option, tone, p)
             .children(recorded)
             .when(!tip.is_empty(), |chip| {
@@ -680,13 +676,14 @@ impl Flyout {
                 )
                 .on_drag(Lifted, move |_, _, window, cx| {
                     let pointer = window.mouse_position();
+                    let key = key.clone();
                     let _ = flyout.update(cx, |this, cx| {
                         let flow = Flow::Lines {
                             gap: CHIP_GAP,
                             line_gap: CHIP_GAP,
                         };
                         this.order
-                            .take(&list, &part, key, flow, keys.clone(), pointer);
+                            .take(&list, &part, &key, flow, keys.clone(), pointer);
                         cx.notify();
                     });
                     cx.new(|_| Unseen)
@@ -707,7 +704,7 @@ fn arrange_panel(kinds: &mut [PanelKind], lift: &Lift) {
         .find(|kind| chip_list(kind.key) == lift.list)
     {
         for device in &mut kind.devices {
-            device.options.sort_by_key(|option| place(option.metric));
+            device.options.sort_by_key(|option| place(&option.metric));
         }
     }
 }

@@ -475,7 +475,8 @@
         "showTodayUsage": "Mostrar uso de hoy",
         "showUsageCost": "Incluir coste estimado",
         "showConcurrency": "Mostrar concurrencia activa",
-        "url": "URL de pasarela"
+        "url": "URL de pasarela",
+        "showRoute": "Mostrar estado de enrutamiento de la puerta de enlace (Traffic)"
       }
     }
   },

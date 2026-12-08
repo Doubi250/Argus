@@ -110,6 +110,8 @@ pub struct MagpiePluginConfig {
     pub enabled: bool,
     pub base_url: String,
     pub poll_seconds: u32,
+    #[serde(default = "default_true")]
+    pub show_route: bool,
     pub show_remaining: bool,
     pub show_today_usage: bool,
     pub show_usage_cost: bool,
@@ -123,6 +125,7 @@ impl Default for MagpiePluginConfig {
             enabled: true,
             base_url: default_magpie_url(),
             poll_seconds: DEFAULT_MAGPIE_POLL_SECONDS,
+            show_route: true,
             show_remaining: false,
             show_today_usage: true,
             show_usage_cost: false,
@@ -134,7 +137,7 @@ impl Default for MagpiePluginConfig {
 
 impl MagpiePluginConfig {
     pub fn sanitized(mut self) -> Self {
-        self.poll_seconds = self.poll_seconds.clamp(5, 300);
+        self.poll_seconds = self.poll_seconds.clamp(2, 300);
         let trimmed = self.base_url.trim().trim_end_matches('/');
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
             self.base_url = trimmed.to_owned();
@@ -308,6 +311,7 @@ mod tests {
                 enabled: true,
                 base_url: "ftp://invalid".into(),
                 poll_seconds: 1,
+                show_route: true,
                 show_remaining: false,
                 show_today_usage: true,
                 show_usage_cost: false,
@@ -353,7 +357,7 @@ mod tests {
         };
         let clean = dirty.sanitized();
         assert_eq!(clean.magpie.base_url, DEFAULT_MAGPIE_URL);
-        assert_eq!(clean.magpie.poll_seconds, 5);
+        assert_eq!(clean.magpie.poll_seconds, 2);
         assert_eq!(clean.magpie.include_accounts, vec!["claude"]);
         assert_eq!(clean.providers.len(), 1);
         assert_eq!(clean.providers[0].id, "weather");

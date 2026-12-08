@@ -294,6 +294,16 @@ fn taskbar_action(app: &Host, action: taskbar::Action) {
                 app.emit(HostEvent::TaskbarReleaseMemory);
             }
         }
+        taskbar::Action::ExternalClick => {
+            dismiss_card(app, hwnd);
+            close_taskbar_card(app);
+            if !test
+                && let Some(clicked) = taskbar::take_clicked_external()
+                && clicked.key.starts_with("external@magpie:")
+            {
+                super::magpie_panel::open_at(clicked.rect);
+            }
+        }
     }
 }
 

@@ -463,7 +463,8 @@
         "showTodayUsage": "本日の使用量を表示",
         "showUsageCost": "推定コストを表示",
         "showConcurrency": "同時実行数を表示",
-        "url": "ゲートウェイ URL"
+        "url": "ゲートウェイ URL",
+        "showRoute": "ゲートウェイルート状態を表示 (Traffic)"
       }
     }
   },

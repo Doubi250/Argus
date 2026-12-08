@@ -101,6 +101,8 @@ pub(crate) enum Action {
     Cut = 7,
     /// A middle click: release memory according to settings.
     ReleaseMemory = 8,
+    /// A left click on an external plugin reading (e.g. Magpie).
+    ExternalClick = 9,
 }
 
 impl Action {
@@ -114,6 +116,7 @@ impl Action {
             6 => Action::Leave,
             7 => Action::Cut,
             8 => Action::ReleaseMemory,
+            9 => Action::ExternalClick,
             _ => return None,
         })
     }
@@ -170,6 +173,18 @@ static SPOTS: Mutex<Vec<Spot>> = Mutex::new(Vec::new());
 
 /// What lit up under the pointer as the monitor was last drawn.
 static LIT: Mutex<Option<Glow>> = Mutex::new(None);
+/// External reading left-clicked on the taskbar and its screen rect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClickedExternal {
+    pub key: String,
+    pub rect: [i32; 4],
+}
+static CLICKED_EXTERNAL: Mutex<Option<ClickedExternal>> = Mutex::new(None);
+
+/// Takes the last clicked external reading and its screen rect, if any.
+pub(crate) fn take_clicked_external() -> Option<ClickedExternal> {
+    CLICKED_EXTERNAL.lock().unwrap().take()
+}
 
 /// What the pointer rests on (`Action::Rest`), while it stays there.
 pub(crate) fn hovered() -> Option<Hovered> {
@@ -296,6 +311,7 @@ impl Monitor {
                 *ON.lock().unwrap() = None;
                 CUT.lock().unwrap().clear();
                 *LIT.lock().unwrap() = None;
+                *CLICKED_EXTERNAL.lock().unwrap() = None;
                 *worker.done.0.lock().unwrap() = true;
                 worker.done.1.notify_all();
             })?;
@@ -442,8 +458,9 @@ struct Worker {
     classic: ClassicSpace,
     /// How wide the capsules' values have been lately.
     reserve: WidthReserve,
-    /// Cached `(centred, widgets)` shell flags, refreshed on `WM_SETTINGCHANGE`.
-    shell_flags: Option<(bool, bool)>,
+    /// Cached `(centred, widgets, classic_centred)` shell flags, refreshed on
+    /// `WM_SETTINGCHANGE`.
+    shell_flags: Option<(bool, bool, Option<bool>)>,
     /// State revision and geometry of the last full layout pass.
     applied_revision: Option<u64>,
     distinct_revisions: u64,
@@ -677,7 +694,7 @@ unsafe extern "system" fn window_procedure(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            with_worker(|worker| worker.ask(Action::Toggle));
+            with_worker(|worker| worker.left_clicked(hwnd, point(l)));
             LRESULT(0)
         }
         WM_RBUTTONUP => {
@@ -1148,6 +1165,7 @@ impl Worker {
         self.under = None;
         *HOVERED.lock().unwrap() = None;
         *LIT.lock().unwrap() = None;
+        *CLICKED_EXTERNAL.lock().unwrap() = None;
         SPOTS.lock().unwrap().clear();
         self.shown(None);
     }
@@ -1179,11 +1197,12 @@ impl Worker {
         }
     }
 
-    fn shell_flags(&mut self) -> (bool, bool) {
+    fn shell_flags(&mut self) -> (bool, bool, Option<bool>) {
         *self.shell_flags.get_or_insert_with(|| {
             (
                 explorer_flag(w!("TaskbarAl")).unwrap_or(true),
                 widgets_shown(),
+                start_all_back_centred(),
             )
         })
     }
@@ -1325,7 +1344,9 @@ impl Worker {
             (layout.width > 0 && layout.height > 0).then_some(layout)
         };
         let found = rooms(&geometry, state.place).into_iter().find_map(|room| {
-            if let Some(buttons) = geometry.classic_buttons {
+            if room.at_end
+                && let Some(buttons) = geometry.classic_buttons
+            {
                 return self.classic.place(buttons, &geometry, room, &mut fit);
             }
             self.classic.clear();
@@ -1439,10 +1460,33 @@ impl Worker {
         let target = self.under.as_ref()?;
         if let Target::Reading(key) = target
             && Device::of_reading(key).is_none()
+            && !key.starts_with("external@")
         {
             return None;
         }
         self.layout.lit(target)
+    }
+
+    fn left_clicked(&mut self, window: HWND, at: [i32; 2]) {
+        let target = self.layout.at(at[0], at[1]).cloned();
+        if let Some(Target::Reading(key)) = &target
+            && key.starts_with("external@magpie:")
+        {
+            let rect = rect_of(window)
+                .and_then(|win| {
+                    let [left, top, right, bottom] = self.layout.span(target.as_ref()?)?;
+                    Some([win[0] + left, win[1] + top, win[0] + right, win[1] + bottom])
+                })
+                .or_else(|| rect_of(window))
+                .unwrap_or([0, 0, 0, 0]);
+            *CLICKED_EXTERNAL.lock().unwrap() = Some(ClickedExternal {
+                key: key.clone(),
+                rect,
+            });
+            self.ask(Action::ExternalClick);
+        } else {
+            self.ask(Action::Toggle);
+        }
     }
 
     /// The pointer moved over the monitor, to `at` in its window: what it
@@ -1698,7 +1742,7 @@ impl Geometry {
         scale: f32,
         stand_in: bool,
         primary: bool,
-        (shell_centred, shell_widgets): (bool, bool),
+        (shell_centred, shell_widgets, classic_centred_flag): (bool, bool, Option<bool>),
     ) -> Self {
         // The tray, and the start button, start within the taskbar along
         // it: right of its left end, or below its top on a vertical one.
@@ -1728,14 +1772,19 @@ impl Geometry {
             classic_task_buttons(host, primary)
         };
         // The stand-in is a Windows 11 taskbar with centred buttons and no
-        // widgets, whatever the system.
+        // widgets, whatever the system. StartAllBack may still draw classic
+        // task buttons (`MSTaskSwWClass`) while centring the taskbar's icons
+        // (`TaskbarCenterIcons`).
         let shell = on_windows11 && classic_buttons.is_none();
+        let classic_centred = on_windows11
+            && classic_buttons.is_some()
+            && classic_centred_flag.unwrap_or(shell_centred);
         Self {
             bar,
             tray,
             classic_buttons,
             windows11: shell || stand_in,
-            centred: stand_in || (shell && shell_centred),
+            centred: stand_in || (shell && shell_centred) || classic_centred,
             widgets: shell && primary && shell_widgets,
             start: child(w!("Start")),
             scale,
@@ -1817,22 +1866,41 @@ pub(crate) fn rooms(geometry: &Geometry, place: TaskbarPlace) -> Vec<Room> {
     let start = geometry
         .start
         .map(|start| (start[axis] - from, start[axis + 2] - from));
-    if !(geometry.windows11 && geometry.centred) {
+    if !geometry.centred {
         return vec![Room {
             start: start.map_or(0, |(_, end)| end + gap),
             end: tray - widgets,
             at_end: true,
         }];
     }
-    let before = Room {
-        start: gap + widgets,
-        end: start.map_or(tray, |(start, _)| start - gap),
-        at_end: false,
+    let before = if !geometry.windows11
+        && let Some((s, e)) = start
+        && s <= gap + widgets
+    {
+        Room {
+            start: e + gap,
+            end: (length / 2).min(tray),
+            at_end: false,
+        }
+    } else {
+        Room {
+            start: gap + widgets,
+            end: start.map_or(tray, |(start, _)| start - gap),
+            at_end: false,
+        }
     };
-    let after = Room {
-        start: start.map_or(0, |(start, _)| length - start + gap),
-        end: tray,
-        at_end: true,
+    let after = if geometry.windows11 {
+        Room {
+            start: start.map_or(0, |(start, _)| length - start + gap),
+            end: tray,
+            at_end: true,
+        }
+    } else {
+        Room {
+            start: start.map_or(0, |(_, end)| end + gap),
+            end: tray - widgets,
+            at_end: true,
+        }
     };
     if place == TaskbarPlace::Start {
         vec![before, after]
@@ -1923,6 +1991,18 @@ fn registry_dword(
         .ok()?;
     }
     Some(value)
+}
+
+/// StartAllBack's taskbar alignment (`TaskbarCenterIcons`): `0` is
+/// left-aligned, `1` centres task icons while keeping Start on the left,
+/// `2` centres Start and icons; none when StartAllBack is not configured.
+fn start_all_back_centred() -> Option<bool> {
+    registry_dword(
+        windows::Win32::System::Registry::HKEY_CURRENT_USER,
+        w!(r"Software\StartIsBack"),
+        w!("TaskbarCenterIcons"),
+    )
+    .map(|value| value != 0)
 }
 
 /// A DWORD of the shell's taskbar settings, as a flag; none when unset.
@@ -2174,6 +2254,59 @@ mod tests {
             ..g
         };
         assert_eq!(place(&ten, 200, TaskbarPlace::Start), Some(1843));
+        // Classic centered taskbar (StartAllBack with centered Start & icons):
+        // Start placement uses the left room, Tray placement uses the right.
+        let classic_centred_all = Geometry {
+            windows11: false,
+            centred: true,
+            widgets: false,
+            start: Some([796, 1392, 841, 1440]),
+            ..g
+        };
+        assert_eq!(
+            rooms(&classic_centred_all, TaskbarPlace::Start),
+            [
+                Room {
+                    start: 4,
+                    end: 792,
+                    at_end: false,
+                },
+                Room {
+                    start: 845,
+                    end: 2043,
+                    at_end: true,
+                },
+            ]
+        );
+        assert_eq!(
+            place(&classic_centred_all, 200, TaskbarPlace::Start),
+            Some(4)
+        );
+        assert_eq!(
+            place(&classic_centred_all, 200, TaskbarPlace::Tray),
+            Some(1843)
+        );
+        // Classic centered taskbar with Start pinned to the left edge:
+        // Start placement places right after the Start button up to the midpoint.
+        let classic_left_start = Geometry {
+            windows11: false,
+            centred: true,
+            widgets: false,
+            start: Some([0, 1392, 48, 1440]),
+            ..g
+        };
+        assert_eq!(
+            rooms(&classic_left_start, TaskbarPlace::Start)[0],
+            Room {
+                start: 52,
+                end: 1280,
+                at_end: false,
+            }
+        );
+        assert_eq!(
+            place(&classic_left_start, 200, TaskbarPlace::Start),
+            Some(52)
+        );
     }
 
     #[test]

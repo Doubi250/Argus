@@ -14,8 +14,9 @@ pub(in crate::frontend) use names::NAME_BOX;
 use super::section_rail::{RailEntry, RailSection, SectionCard};
 use super::*;
 use crate::frontend::monitors::{
-    Kind, Monitor, PagePreviews, absent_name, arrange, arranged, device_kind, devices,
-    main_gpu_key, metric_color, metric_key, with_kinds, with_metrics,
+    Kind, Monitor, PagePreviews, absent_name, arrange_with_external, arranged_with_plugins,
+    device_kind, devices, main_gpu_key, metric_color, metric_key, with_external_order, with_kinds,
+    with_metrics,
 };
 use crate::frontend::reorder::{Flow, Lift, Lifted, Unseen};
 use crate::frontend::shift;
@@ -86,12 +87,14 @@ struct OptionRow {
     metrics: Vec<Metric>,
 }
 
+#[derive(Clone)]
 struct ExternalOptionItem {
     reading_id: String,
     text: String,
     tip: String,
 }
 
+#[derive(Clone)]
 struct ExternalGroupRow {
     id: String,
     title: String,
@@ -131,6 +134,8 @@ pub(in crate::frontend) enum TaskbarChoice {
     Kinds(Vec<String>),
     /// A kind's metrics in another order, by name (`metric_key`).
     Metrics(Vec<String>),
+    /// External plugin readings reordered by item ID.
+    External(Vec<String>),
     /// The display whose taskbar it sits on, by its key; empty for the
     /// primary display.
     Display(String),
@@ -170,8 +175,9 @@ pub(in crate::frontend) struct PanelDevice {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::frontend) struct PanelOption {
     pub key: String,
-    /// Its metric's name (`metric_key`), what it is dragged by.
-    pub metric: &'static str,
+    /// Its metric's name (`metric_key`), or external item ID (`reading_id`),
+    /// what it is dragged by.
+    pub metric: String,
     pub text: String,
     pub tip: String,
     pub on: bool,
@@ -513,6 +519,7 @@ impl Desktop {
         &self,
         chosen: &[Reading],
         order: &[Metric],
+        external_order: &[String],
         row: &OptionRow,
         metric: Metric,
     ) -> (Reading, bool, Vec<String>) {
@@ -534,7 +541,7 @@ impl Desktop {
         if !on {
             next.push(reading.clone());
         }
-        let next = arrange(self.snapshot.as_deref(), order, next)
+        let next = arrange_with_external(self.snapshot.as_deref(), order, external_order, next)
             .iter()
             .map(Reading::text)
             .collect::<Vec<_>>();
@@ -545,6 +552,7 @@ impl Desktop {
         &self,
         chosen: &[Reading],
         order: &[Metric],
+        external_order: &[String],
         id: &str,
     ) -> (Reading, bool, Vec<String>) {
         let reading = Reading {
@@ -560,14 +568,18 @@ impl Desktop {
         if !on {
             next.push(reading.clone());
         }
-        let next = arrange(self.snapshot.as_deref(), order, next)
+        let next = arrange_with_external(self.snapshot.as_deref(), order, external_order, next)
             .iter()
             .map(Reading::text)
             .collect::<Vec<_>>();
         (reading, on, next)
     }
 
-    fn external_rows(&self, chosen: &[Reading]) -> Vec<ExternalGroupRow> {
+    fn external_rows(
+        &self,
+        chosen: &[Reading],
+        external_order: &[String],
+    ) -> Vec<ExternalGroupRow> {
         let snapshot = self.snapshot.as_deref();
         let items = snapshot.map(|s| s.external.as_slice()).unwrap_or_default();
         let mut rows: Vec<ExternalGroupRow> = Vec::new();
@@ -629,7 +641,32 @@ impl Desktop {
                 items: away,
             });
         }
-        rows
+        let item_rank = |id: &str| {
+            external_order
+                .iter()
+                .position(|entry| entry == id)
+                .unwrap_or(usize::MAX)
+        };
+        for row in &mut rows {
+            let indexed: Vec<(usize, ExternalOptionItem)> =
+                row.items.drain(..).enumerate().collect();
+            let mut sorted = indexed;
+            sorted.sort_by_key(|(idx, item)| (item_rank(&item.reading_id), *idx));
+            row.items = sorted.into_iter().map(|(_, item)| item).collect();
+        }
+        let indexed_rows: Vec<(usize, ExternalGroupRow)> = rows.into_iter().enumerate().collect();
+        let mut sorted_rows = indexed_rows;
+        sorted_rows.sort_by_key(|(idx, row)| {
+            (
+                row.items
+                    .iter()
+                    .map(|item| item_rank(&item.reading_id))
+                    .min()
+                    .unwrap_or(usize::MAX),
+                *idx,
+            )
+        });
+        sorted_rows.into_iter().map(|(_, row)| row).collect()
     }
 
     /// The readings the taskbar monitor's panel offers, as the components
@@ -639,9 +676,10 @@ impl Desktop {
     /// options of their own.
     pub(in crate::frontend) fn taskbar_panel_kinds(&self) -> Vec<PanelKind> {
         let (chosen, order) = self.monitor_readings(Monitor::Taskbar);
+        let external_order = self.monitor_external_order(Monitor::Taskbar);
         let cut = crate::shell::taskbar_cut();
         let option = |row: &OptionRow, metric: Metric, text: String, tip: String| {
-            let (reading, on, readings) = self.toggled(chosen, order, row, metric);
+            let (reading, on, readings) = self.toggled(chosen, order, external_order, row, metric);
             // Chosen under its device's other key, it is cut under that.
             let alias = row.alias.clone().map(|device| {
                 Reading {
@@ -655,7 +693,7 @@ impl Desktop {
                     || alias.is_some_and(|alias| cut.contains(&alias)));
             PanelOption {
                 key: reading.text(),
-                metric: metric_key(metric),
+                metric: metric_key(metric).to_owned(),
                 text,
                 tip,
                 on,
@@ -665,9 +703,67 @@ impl Desktop {
         };
         let metric_name =
             |metric: Metric| label(&format!("components.metric.{}.option", metric_key(metric)));
+        let ext_rows = self.external_rows(chosen, external_order);
         let mut kinds = Vec::new();
-        for kind in arranged(order) {
+        for kind in arranged_with_plugins(order, !ext_rows.is_empty()) {
             let group = kind.key;
+            if group == "plugins" {
+                let single = ext_rows.len() == 1;
+                let devices = ext_rows
+                    .iter()
+                    .map(|row| {
+                        let options = row
+                            .items
+                            .iter()
+                            .map(|item| {
+                                let (reading, on, readings) = self.toggled_external(
+                                    chosen,
+                                    order,
+                                    external_order,
+                                    &item.reading_id,
+                                );
+                                let key = reading.text();
+                                PanelOption {
+                                    cut: on && cut.contains(&key),
+                                    key,
+                                    metric: item.reading_id.clone(),
+                                    text: item.text.clone(),
+                                    tip: item.tip.clone(),
+                                    on,
+                                    readings,
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        PanelDevice {
+                            tab: if single {
+                                String::new()
+                            } else {
+                                row.title.clone()
+                            },
+                            tip: if single {
+                                String::new()
+                            } else {
+                                row.detail.clone()
+                            },
+                            chosen: !single && options.iter().any(|o| o.on),
+                            options,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                kinds.push(PanelKind {
+                    key: "plugins",
+                    title: label("components.metrics.group.plugins"),
+                    tip: if single {
+                        ext_rows[0].title.clone()
+                    } else {
+                        String::new()
+                    },
+                    tone: metric_color(Metric::External, self.nav.palette),
+                    devices,
+                    sortable: true,
+                });
+                continue;
+            }
             let rows = self.option_rows(&kind, chosen);
             let sortable = !(rows.len() > 1 && rows.iter().all(|row| row.metrics.len() == 1));
             let devices = match rows.as_slice() {
@@ -722,67 +818,14 @@ impl Desktop {
                 sortable,
             });
         }
-        let ext_rows = self.external_rows(chosen);
-        if !ext_rows.is_empty() {
-            let single = ext_rows.len() == 1;
-            let devices = ext_rows
-                .iter()
-                .map(|row| {
-                    let options = row
-                        .items
-                        .iter()
-                        .map(|item| {
-                            let (reading, on, readings) =
-                                self.toggled_external(chosen, order, &item.reading_id);
-                            let key = reading.text();
-                            PanelOption {
-                                cut: on && cut.contains(&key),
-                                key,
-                                metric: "external",
-                                text: item.text.clone(),
-                                tip: item.tip.clone(),
-                                on,
-                                readings,
-                            }
-                        })
-                        .collect::<Vec<_>>();
-                    PanelDevice {
-                        tab: if single {
-                            String::new()
-                        } else {
-                            row.title.clone()
-                        },
-                        tip: if single {
-                            String::new()
-                        } else {
-                            row.detail.clone()
-                        },
-                        chosen: !single && options.iter().any(|o| o.on),
-                        options,
-                    }
-                })
-                .collect::<Vec<_>>();
-            kinds.push(PanelKind {
-                key: "plugins",
-                title: label("components.metrics.group.plugins"),
-                tip: if single {
-                    ext_rows[0].title.clone()
-                } else {
-                    String::new()
-                },
-                tone: metric_color(Metric::External, self.nav.palette),
-                devices,
-                sortable: false,
-            });
-        }
         kinds
     }
 
     /// What the control the tests name by `key` does: "style:curves",
     /// "reading:<reading>" (as saved), "kinds:<kind>,<kind>…" or
     /// "metrics:<metric>,<metric>…" (as dragged into that order),
-    /// "display:<display>" (empty for the primary one), "settings" or
-    /// "hide".
+    /// "external:<id>,<id>…", "display:<display>" (empty for the primary
+    /// one), "settings" or "hide".
     pub(in crate::frontend) fn taskbar_panel_choice(&self, key: &str) -> Option<TaskbarChoice> {
         let list = |keys: &str| keys.split(',').map(str::to_owned).collect::<Vec<_>>();
         if let Some(keys) = key.strip_prefix("kinds:") {
@@ -790,6 +833,9 @@ impl Desktop {
         }
         if let Some(keys) = key.strip_prefix("metrics:") {
             return Some(TaskbarChoice::Metrics(list(keys)));
+        }
+        if let Some(keys) = key.strip_prefix("external:") {
+            return Some(TaskbarChoice::External(list(keys)));
         }
         if let Some(display) = key.strip_prefix("display:") {
             return Some(TaskbarChoice::Display(display.to_owned()));
@@ -831,6 +877,7 @@ impl Desktop {
         command: &'static str,
         chosen: &[Reading],
         order: &[Metric],
+        external_order: &[String],
         window: &Window,
         cx: &mut Context<Self>,
     ) -> SectionCard {
@@ -848,13 +895,35 @@ impl Desktop {
             window.request_animation_frame();
         }
         // The kinds, and each one's options, as the drag has arranged them.
-        let mut kinds = arranged(order);
+        let mut ext_rows = self.external_rows(chosen, external_order);
+        let mut kinds = arranged_with_plugins(order, !ext_rows.is_empty());
+        let ext_items_list = format!("{id}/plugins");
+        let ext_providers_list = format!("{id}/plugins-providers");
         if let Some(lift) = &lift {
             if lift.list == id {
                 kinds = lift
                     .order
                     .iter()
                     .filter_map(|key| kinds.iter().find(|kind| kind.key == *key).cloned())
+                    .collect();
+            } else if lift.list == ext_items_list {
+                if let Some(row) = ext_rows.iter_mut().find(|row| row.id == lift.part) {
+                    row.items = lift
+                        .order
+                        .iter()
+                        .filter_map(|key| {
+                            row.items
+                                .iter()
+                                .find(|item| item.reading_id == *key)
+                                .cloned()
+                        })
+                        .collect();
+                }
+            } else if lift.list == ext_providers_list {
+                ext_rows = lift
+                    .order
+                    .iter()
+                    .filter_map(|key| ext_rows.iter().find(|row| row.id == *key).cloned())
                     .collect();
             } else if let Some(kind) = kinds
                 .iter_mut()
@@ -941,7 +1010,7 @@ impl Desktop {
             |metric: Metric| label(&format!("components.metric.{}.option", metric_key(metric)));
         // An option to check and to drag along its row.
         let option = |kind: &Kind, row: &OptionRow, metric: Metric| {
-            let (_, on, next) = self.toggled(chosen, order, row, metric);
+            let (_, on, next) = self.toggled(chosen, order, external_order, row, metric);
             let key = metric_key(metric);
             let list = format!("{id}/{}", kind.key);
             let lifted = lift
@@ -1082,10 +1151,265 @@ impl Desktop {
                         .gap(px(12.))
                         .child(name_cell(row))
                         .child(grid().children(row.metrics.iter().map(|metric| {
-                            let (_, on, _) = self.toggled(chosen, order, row, *metric);
+                            let (_, on, _) =
+                                self.toggled(chosen, order, external_order, row, *metric);
                             face(on, option_name(*metric))
                         })))
                 }))
+        };
+        let ext_title_cell = |row: &ExternalGroupRow| {
+            div()
+                .w(px(NAME_COLUMN))
+                .flex_shrink_0()
+                .min_h(px(OPTION))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(theme::font(13.))
+                        .text_color(p.ink)
+                        .child(row.title.clone()),
+                )
+                .when(!row.detail.is_empty(), |cell| {
+                    cell.child(
+                        div()
+                            .truncate()
+                            .text_size(theme::font(12.))
+                            .text_color(p.muted)
+                            .child(row.detail.clone()),
+                    )
+                })
+        };
+        let ext_row_face = |row: &ExternalGroupRow| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(ext_title_cell(row))
+                .child(grid().children(row.items.iter().map(|item| {
+                    let (_, on, _) =
+                        self.toggled_external(chosen, order, external_order, &item.reading_id);
+                    face(on, item.text.clone())
+                })))
+        };
+        let ext_block_face = |rows: &[ExternalGroupRow]| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .children(rows.iter().map(ext_row_face))
+        };
+        let mut raised = None;
+        let many_ext_providers = ext_rows.len() > 1;
+        let ext_provider_keys = ext_rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>();
+        let ext_row_element = |row: &ExternalGroupRow, raised: &mut Option<Div>| {
+            let lifted_row = many_ext_providers
+                && lift
+                    .as_ref()
+                    .is_some_and(|l| l.list == ext_providers_list && l.key == row.id);
+            if lifted_row {
+                if let Some((lift, body)) = lift
+                    .as_ref()
+                    .filter(|l| l.list == ext_providers_list)
+                    .zip(reorder.bounds(id, "", ""))
+                {
+                    let at = lift.origin() - body.origin;
+                    *raised = Some(
+                        div()
+                            .absolute()
+                            .left(at.x)
+                            .top(at.y)
+                            .w(lift.start.size.width)
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(p.accent.opacity(0.6))
+                            .bg(widgets::solid(p.flyout))
+                            .cursor_grabbing()
+                            .child(ext_row_face(row)),
+                    );
+                }
+                return div()
+                    .relative()
+                    .rounded(px(4.))
+                    .bg(p.accent.opacity(0.08))
+                    .child(record(&ext_providers_list, "", &row.id))
+                    .child(ext_row_face(row).invisible())
+                    .into_any_element();
+            }
+            let full = if row.detail.is_empty() {
+                row.title.clone()
+            } else {
+                format!("{}\n{}", row.title, row.detail)
+            };
+            let row_id = row.id.clone();
+            let keys = ext_provider_keys.clone();
+            let desktop_prov = desktop.clone();
+            let list_prov = ext_providers_list.clone();
+            let title_cell = ext_title_cell(row)
+                .id(SharedString::from(format!("{id}-ext-{}-name", row.id)))
+                .cursor_grab()
+                .tooltip(move |window, cx| widgets::tooltip(full.clone(), window, cx))
+                .when(many_ext_providers, |cell| {
+                    cell.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.perf.readings_order.press(event.position);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_drag(Lifted, move |_, _, window, cx| {
+                        let pointer = window.mouse_position();
+                        let key = row_id.clone();
+                        let list_prov = list_prov.clone();
+                        let _ = desktop_prov.update(cx, |this, cx| {
+                            this.perf.readings_order.take(
+                                &list_prov,
+                                "",
+                                &key,
+                                Flow::Stack { gap: 6. },
+                                keys.clone(),
+                                pointer,
+                            );
+                            cx.notify();
+                        });
+                        cx.new(|_| Unseen)
+                    })
+                });
+            let item_keys = row
+                .items
+                .iter()
+                .map(|item| item.reading_id.clone())
+                .collect::<Vec<_>>();
+            let item_buttons = row.items.iter().map(|item| {
+                let (reading, on, next) =
+                    self.toggled_external(chosen, order, external_order, &item.reading_id);
+                let reading_key = reading.text();
+                let item_id = item.reading_id.clone();
+                let lifted_item = lift.as_ref().is_some_and(|l| {
+                    l.list == ext_items_list && l.part == row.id && l.key == item_id
+                });
+                let offset = reorder.offset(&ext_items_list, &row.id, &item_id, now);
+                if lifted_item {
+                    return div()
+                        .relative()
+                        .h(px(OPTION))
+                        .rounded(px(4.))
+                        .bg(p.accent.opacity(0.08))
+                        .child(record(&ext_items_list, &row.id, &item_id))
+                        .into_any_element();
+                }
+                let anchor_name = format!("{id}-ext-{}-{}", row.id, item_id);
+                let named = (monitor == Monitor::Taskbar && on).then(|| {
+                    let group = SharedString::from(format!("{anchor_name}-option"));
+                    let controls = self.name_controls(
+                        reading_key.clone(),
+                        format!("{anchor_name}-name"),
+                        group.clone(),
+                        None,
+                        cx,
+                    );
+                    (group, controls)
+                });
+                let (group, controls) = named.unzip();
+                let tip = item.tip.clone();
+                let part = row.id.clone();
+                let list_items = ext_items_list.clone();
+                let desktop_item = desktop.clone();
+                let keys_for_drag = item_keys.clone();
+                let key_for_drag = item_id.clone();
+                let element = Button::new(SharedString::from(anchor_name))
+                    .when_some(group, |option, group| option.group(group))
+                    .relative()
+                    .h(px(OPTION))
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .rounded(px(4.))
+                    .text_size(theme::font(13.))
+                    .line_height(theme::line_height())
+                    .text_color(p.ink)
+                    .role(Role::CheckBox)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .accessibility_label(format!("{} {}", row.title, item.text))
+                    .when(!lifted_item, |option| {
+                        option
+                            .hover(move |style| style.bg(p.hover))
+                            .active(move |style| style.bg(p.press))
+                    })
+                    .tooltip(move |window, cx| widgets::tooltip(tip.clone(), window, cx))
+                    .child(self.check_box(on, false))
+                    .child(div().min_w_0().truncate().child(item.text.clone()))
+                    .children(controls)
+                    .child(record(&ext_items_list, &row.id, &item_id))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.perf.readings_order.press(event.position);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_metrics(monitor, next.clone(), window, cx);
+                    }))
+                    .when(row.items.len() > 1, |option| {
+                        option.on_drag(Lifted, move |_, _, window, cx| {
+                            let pointer = window.mouse_position();
+                            let list_items = list_items.clone();
+                            let part = part.clone();
+                            let key = key_for_drag.clone();
+                            let flow = Flow::Lines {
+                                gap: OPTION_GAP,
+                                line_gap: OPTION_LINE_GAP,
+                            };
+                            let _ = desktop_item.update(cx, |this, cx| {
+                                this.perf.readings_order.take(
+                                    &list_items,
+                                    &part,
+                                    &key,
+                                    flow,
+                                    keys_for_drag.clone(),
+                                    pointer,
+                                );
+                                cx.notify();
+                            });
+                            cx.new(|_| Unseen)
+                        })
+                    });
+                shift::shifted(element, offset, 1.).into_any_element()
+            });
+            let row_div = div()
+                .relative()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .when(many_ext_providers, |r| {
+                    r.child(record(&ext_providers_list, "", &row.id))
+                })
+                .child(title_cell)
+                .child(
+                    grid()
+                        .relative()
+                        .child(record(&ext_items_list, &row.id, ""))
+                        .children(item_buttons),
+                );
+            if many_ext_providers {
+                shift::shifted(
+                    row_div,
+                    reorder.offset(&ext_providers_list, "", &row.id, now),
+                    1.,
+                )
+                .into_any_element()
+            } else {
+                row_div.into_any_element()
+            }
         };
         let grip = |color: Hsla| {
             div()
@@ -1100,12 +1424,10 @@ impl Desktop {
                 .child(icon("GripIcon", color).size(px(14.)))
         };
         let block_lifted = lift.as_ref().filter(|lift| lift.list == id);
-        let mut raised = None;
         let blocks = kinds
             .iter()
             .enumerate()
             .map(|(index, kind)| {
-                let rows = self.option_rows(kind, chosen);
                 let lifted = block_lifted.is_some_and(|lift| lift.key == kind.key);
                 let group = SharedString::from(format!("{id}-block-{}", kind.key));
                 let block = div()
@@ -1120,6 +1442,91 @@ impl Desktop {
                     .rounded(px(6.))
                     .child(record(id, "", kind.key))
                     .when(test, |block| block.child(anchor(group.to_string())));
+                let keys = kind_keys.clone();
+                let key = kind.key;
+                let desktop = desktop.clone();
+                if kind.key == "plugins" {
+                    if lifted {
+                        if let Some((lift, body)) = block_lifted.zip(reorder.bounds(id, "", "")) {
+                            let at = lift.origin() - body.origin;
+                            raised = Some(
+                                div()
+                                    .absolute()
+                                    .left(at.x)
+                                    .top(at.y)
+                                    .w(lift.start.size.width)
+                                    .pl(px(BLOCK_START - 1.))
+                                    .pr(px(BLOCK_END - 1.))
+                                    .py(px(BLOCK_PAD - 1.))
+                                    .rounded(px(6.))
+                                    .border_1()
+                                    .border_color(p.accent.opacity(0.6))
+                                    .bg(widgets::solid(p.flyout))
+                                    .cursor_grabbing()
+                                    .child(grip(p.muted).left(px(-1.)).top(px(BLOCK_PAD - 1.)))
+                                    .child(ext_block_face(&ext_rows)),
+                            );
+                        }
+                        return block
+                            .bg(p.accent.opacity(0.08))
+                            .child(ext_block_face(&ext_rows).invisible())
+                            .into_any_element();
+                    }
+                    let ext_children = ext_rows
+                        .iter()
+                        .map(|row| ext_row_element(row, &mut raised))
+                        .collect::<Vec<_>>();
+                    let block = block
+                        .when(index > 0, |block| {
+                            block.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(px(BLOCK_START))
+                                    .right(px(BLOCK_END))
+                                    .h(px(1.))
+                                    .bg(p.stroke),
+                            )
+                        })
+                        .child(grip(p.faint).cursor_grab().when(test, |grip| {
+                            grip.child(anchor(format!("{id}-grip-{}", kind.key)))
+                        }))
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .when(many_ext_providers, |c| {
+                                    c.child(record(&ext_providers_list, "", ""))
+                                })
+                                .children(ext_children),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                this.perf.readings_order.press(event.position);
+                            }),
+                        )
+                        .on_drag(Lifted, move |_, _, window, cx| {
+                            let pointer = window.mouse_position();
+                            let _ = desktop.update(cx, |this, cx| {
+                                this.perf.readings_order.take(
+                                    id,
+                                    "",
+                                    key,
+                                    Flow::Stack { gap: 0. },
+                                    keys.clone(),
+                                    pointer,
+                                );
+                                cx.notify();
+                            });
+                            cx.new(|_| Unseen)
+                        });
+                    return shift::shifted(block, reorder.offset(id, "", kind.key, now), 1.)
+                        .into_any_element();
+                }
+                let rows = self.option_rows(kind, chosen);
                 if lifted {
                     // Its place, tinted, to drop it into; the block itself
                     // rises under the pointer.
@@ -1149,9 +1556,6 @@ impl Desktop {
                         .child(block_face(&rows).invisible())
                         .into_any_element();
                 }
-                let keys = kind_keys.clone();
-                let key = kind.key;
-                let desktop = desktop.clone();
                 let block = block
                     // A line between two blocks.
                     .when(index > 0, |block| {
@@ -1203,14 +1607,32 @@ impl Desktop {
         let raised = raised.or_else(|| {
             let lift = lift.as_ref().filter(|lift| lift.list != id)?;
             let body = reorder.bounds(id, "", "")?;
+            let at = lift.origin() - body.origin;
+            if lift.list == ext_items_list {
+                let row = ext_rows.iter().find(|row| row.id == lift.part)?;
+                let item = row.items.iter().find(|item| item.reading_id == lift.key)?;
+                let (_, on, _) =
+                    self.toggled_external(chosen, order, external_order, &item.reading_id);
+                return Some(
+                    face(on, item.text.clone())
+                        .absolute()
+                        .left(at.x)
+                        .top(at.y)
+                        .w(lift.start.size.width)
+                        .px(px(7.))
+                        .border_1()
+                        .border_color(p.accent.opacity(0.6))
+                        .bg(widgets::solid(p.flyout))
+                        .cursor_grabbing(),
+                );
+            }
             let metric = *metrics_named(std::slice::from_ref(&lift.key)).first()?;
             let kind = kinds.iter().find(|kind| kind.metrics.contains(&metric))?;
             let row = self
                 .option_rows(kind, chosen)
                 .into_iter()
                 .find(|row| row.id == lift.part)?;
-            let (_, on, _) = self.toggled(chosen, order, &row, metric);
-            let at = lift.origin() - body.origin;
+            let (_, on, _) = self.toggled(chosen, order, external_order, &row, metric);
             Some(
                 face(on, option_name(metric))
                     .absolute()
@@ -1224,143 +1646,12 @@ impl Desktop {
                     .cursor_grabbing(),
             )
         });
-        let ext_rows = self.external_rows(chosen);
-        let ext_block = (!ext_rows.is_empty()).then(|| {
-            div()
-                .relative()
-                .ml(px(-BLOCK_START))
-                .mr(px(-BLOCK_END))
-                .pl(px(BLOCK_START))
-                .pr(px(BLOCK_END))
-                .py(px(BLOCK_PAD))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(BLOCK_START))
-                        .right(px(BLOCK_END))
-                        .h(px(1.))
-                        .bg(p.stroke),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .children(ext_rows.iter().map(|row| {
-                            let full = if row.detail.is_empty() {
-                                row.title.clone()
-                            } else {
-                                format!("{}\n{}", row.title, row.detail)
-                            };
-                            let title_cell = div()
-                                .id(SharedString::from(format!("{id}-ext-{}-name", row.id)))
-                                .w(px(NAME_COLUMN))
-                                .flex_shrink_0()
-                                .min_h(px(OPTION))
-                                .flex()
-                                .flex_col()
-                                .justify_center()
-                                .tooltip(move |window, cx| {
-                                    widgets::tooltip(full.clone(), window, cx)
-                                })
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(theme::font(13.))
-                                        .text_color(p.ink)
-                                        .child(row.title.clone()),
-                                )
-                                .when(!row.detail.is_empty(), |cell| {
-                                    cell.child(
-                                        div()
-                                            .truncate()
-                                            .text_size(theme::font(12.))
-                                            .text_color(p.muted)
-                                            .child(row.detail.clone()),
-                                    )
-                                });
-                            div()
-                                .flex()
-                                .items_start()
-                                .gap(px(12.))
-                                .child(title_cell)
-                                .child(grid().children(row.items.iter().enumerate().map(
-                                    |(idx, item)| {
-                                        let (reading, on, next) =
-                                            self.toggled_external(chosen, order, &item.reading_id);
-                                        let reading_key = reading.text();
-                                        let anchor_name = format!("{id}-ext-{}-{idx}", row.id);
-                                        let named =
-                                            (monitor == Monitor::Taskbar && on).then(|| {
-                                                let group = SharedString::from(format!(
-                                                    "{anchor_name}-option"
-                                                ));
-                                                let controls = self.name_controls(
-                                                    reading_key.clone(),
-                                                    format!("{anchor_name}-name"),
-                                                    group.clone(),
-                                                    None,
-                                                    cx,
-                                                );
-                                                (group, controls)
-                                            });
-                                        let (group, controls) = named.unzip();
-                                        let tip = item.tip.clone();
-                                        Button::new(SharedString::from(anchor_name))
-                                            .when_some(group, |option, group| option.group(group))
-                                            .relative()
-                                            .h(px(OPTION))
-                                            .min_w_0()
-                                            .flex()
-                                            .items_center()
-                                            .justify_start()
-                                            .gap(px(8.))
-                                            .px(px(8.))
-                                            .rounded(px(4.))
-                                            .text_size(theme::font(13.))
-                                            .line_height(theme::line_height())
-                                            .text_color(p.ink)
-                                            .role(Role::CheckBox)
-                                            .aria_toggled(if on {
-                                                Toggled::True
-                                            } else {
-                                                Toggled::False
-                                            })
-                                            .accessibility_label(format!(
-                                                "{} {}",
-                                                row.title, item.text
-                                            ))
-                                            .hover(move |style| style.bg(p.hover))
-                                            .active(move |style| style.bg(p.press))
-                                            .tooltip(move |window, cx| {
-                                                widgets::tooltip(tip.clone(), window, cx)
-                                            })
-                                            .child(self.check_box(on, false))
-                                            .child(
-                                                div().min_w_0().truncate().child(item.text.clone()),
-                                            )
-                                            .children(controls)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.choose_metrics(
-                                                    monitor,
-                                                    next.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                    },
-                                )))
-                        })),
-                )
-        });
         let body = div()
             .relative()
             .flex()
             .flex_col()
             .child(record(id, "", ""))
             .children(blocks)
-            .children(ext_block)
             .children(raised)
             // A drag of this card's blocks or options follows the pointer.
             .on_drag_move(
@@ -1407,9 +1698,47 @@ impl Desktop {
         if let Some(lift) = released
             && let Some(order) = lift.moved()
         {
-            let (_, saved) = self.monitor_readings(monitor);
-            let arranged = arranged_order(&lift, card, saved, order);
-            self.arrange_readings(monitor, arranged, window, cx);
+            if lift.list == format!("{card}/plugins") {
+                let (chosen, _) = self.monitor_readings(monitor);
+                let saved_ext = self.monitor_external_order(monitor).to_vec();
+                let mut baseline = saved_ext.clone();
+                for row in self.external_rows(chosen, &saved_ext) {
+                    for item in row.items {
+                        if !baseline.contains(&item.reading_id) {
+                            baseline.push(item.reading_id);
+                        }
+                    }
+                }
+                let next = with_external_order(&baseline, order);
+                self.arrange_external_readings(monitor, next, window, cx);
+            } else if lift.list == format!("{card}/plugins-providers") {
+                let (chosen, _) = self.monitor_readings(monitor);
+                let saved_ext = self.monitor_external_order(monitor);
+                let rows = self.external_rows(chosen, saved_ext);
+                let mut moved_ids = Vec::new();
+                for prov_id in order {
+                    if let Some(row) = rows.iter().find(|r| r.id == *prov_id) {
+                        for item in &row.items {
+                            if !moved_ids.contains(&item.reading_id) {
+                                moved_ids.push(item.reading_id.clone());
+                            }
+                        }
+                    }
+                }
+                for row in &rows {
+                    for item in &row.items {
+                        if !moved_ids.contains(&item.reading_id) {
+                            moved_ids.push(item.reading_id.clone());
+                        }
+                    }
+                }
+                let next = with_external_order(saved_ext, &moved_ids);
+                self.arrange_external_readings(monitor, next, window, cx);
+            } else {
+                let (_, saved) = self.monitor_readings(monitor);
+                let arranged = arranged_order(&lift, card, saved, order);
+                self.arrange_readings(monitor, arranged, window, cx);
+            }
         }
         cx.notify();
     }
@@ -1565,6 +1894,7 @@ impl Desktop {
                 command,
                 &monitor.metrics,
                 &monitor.order,
+                &monitor.external_order,
                 window,
                 cx,
             ),
@@ -1912,6 +2242,7 @@ impl Desktop {
                 command,
                 &monitor.metrics,
                 &monitor.order,
+                &monitor.external_order,
                 window,
                 cx,
             ),

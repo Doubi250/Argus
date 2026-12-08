@@ -463,7 +463,8 @@
         "showTodayUsage": "显示今日用量总览",
         "showUsageCost": "用量附带预估费用",
         "showConcurrency": "显示当前请求并发",
-        "url": "网关地址"
+        "url": "网关地址",
+        "showRoute": "显示网关路由状态（Traffic）"
       }
     }
   },

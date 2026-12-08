@@ -313,8 +313,24 @@
         "usedShort": "已用：{value}",
         "remainingShort": "剩餘：{value}",
         "requestsValue": "{calls} 次",
-        "tokensPair": "{input} / {output}"
-      }
+        "tokensPair": "{input} / {output}",
+        "routeState": "路由狀態",
+        "routeStateIdle": "閒置",
+        "routeStateActive": "處理中 ({count})",
+        "routeStateWaiting": "處理中 {active} · 等待 {waiting}",
+        "routeStateRerouted": "重試後成功",
+        "routeStateError": "回應錯誤 HTTP {status}",
+        "lastRoute": "最近路由",
+        "routeGroup": "路由組",
+        "latencyTokens": "耗時 / Token",
+        "routeTries": "嘗試時間線",
+        "routeTotals": "累計統計",
+        "routeTotalsValue": "{requests} 次 · {rerouted} 重試 · {errors} 錯誤"
+      },
+      "routeShort": "路由",
+      "routeName": "Magpie 路由",
+      "routeIdle": "閒置",
+      "routeActiveCount": "{count} 活躍"
     }
   }
 }

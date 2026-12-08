@@ -439,6 +439,35 @@ pub fn arranged(order: &[Metric]) -> Vec<Kind> {
     kinds
 }
 
+pub fn arranged_with_plugins(order: &[Metric], has_plugins: bool) -> Vec<Kind> {
+    if !has_plugins {
+        return arranged(order);
+    }
+    let rank = |metric: &Metric| {
+        order.iter().position(|of| of == metric).unwrap_or_else(|| {
+            order.len()
+                + Metric::ALL
+                    .iter()
+                    .position(|of| of == metric)
+                    .unwrap_or(Metric::ALL.len())
+        })
+    };
+    let mut kinds = KINDS
+        .iter()
+        .map(|(key, metrics)| {
+            let mut metrics = metrics.to_vec();
+            metrics.sort_by_key(rank);
+            Kind { key, metrics }
+        })
+        .collect::<Vec<_>>();
+    kinds.push(Kind {
+        key: "plugins",
+        metrics: vec![Metric::External],
+    });
+    kinds.sort_by_key(|kind| kind.metrics.iter().map(rank).min());
+    kinds
+}
+
 /// `kinds` as saved: every metric, kind after kind.
 pub fn order_of(kinds: &[Kind]) -> Vec<Metric> {
     kinds
@@ -450,7 +479,8 @@ pub fn order_of(kinds: &[Kind]) -> Vec<Metric> {
 /// `order` with the kinds `keys` names in that order; a kind it leaves out
 /// keeps its place among the others.
 pub fn with_kinds(order: &[Metric], keys: &[&str]) -> Vec<Metric> {
-    let mut kinds = arranged(order);
+    let has_plugins = keys.contains(&"plugins") || order.contains(&Metric::External);
+    let mut kinds = arranged_with_plugins(order, has_plugins);
     let named = kinds
         .iter()
         .enumerate()
@@ -474,7 +504,7 @@ pub fn with_kinds(order: &[Metric], keys: &[&str]) -> Vec<Metric> {
 /// it leaves out (a battery the computer does not have) keep their places
 /// among the others.
 pub fn with_metrics(order: &[Metric], metrics: &[Metric]) -> Vec<Metric> {
-    let mut kinds = arranged(order);
+    let mut kinds = arranged_with_plugins(order, order.contains(&Metric::External));
     let Some(kind) = metrics
         .first()
         .and_then(|first| kinds.iter_mut().find(|kind| kind.metrics.contains(first)))
@@ -497,6 +527,41 @@ pub fn with_metrics(order: &[Metric], metrics: &[Metric]) -> Vec<Metric> {
     order_of(&kinds)
 }
 
+/// Updates saved external item ordering while keeping unseen IDs in their slots.
+pub fn with_external_order(saved: &[String], moved: &[String]) -> Vec<String> {
+    let mut deduped_moved = Vec::with_capacity(moved.len());
+    for id in moved {
+        if !id.is_empty() && !deduped_moved.contains(id) {
+            deduped_moved.push(id.clone());
+        }
+    }
+    let mut result = Vec::with_capacity(saved.len().max(deduped_moved.len()));
+    let mut seen_saved = Vec::with_capacity(saved.len());
+    let mut iter = deduped_moved.iter();
+    for id in saved {
+        if seen_saved.contains(&id) {
+            continue;
+        }
+        seen_saved.push(id);
+        if deduped_moved.contains(id) {
+            for next in iter.by_ref() {
+                if !result.contains(next) {
+                    result.push(next.clone());
+                    break;
+                }
+            }
+        } else if !result.contains(id) {
+            result.push(id.clone());
+        }
+    }
+    for next in iter {
+        if !result.contains(next) {
+            result.push(next.clone());
+        }
+    }
+    result
+}
+
 /// `readings` in the order the monitors show them: by kind as `order`
 /// arranges them; within a kind the default device's first, then each
 /// device's in the sample's order, those of a device that is away last;
@@ -504,25 +569,47 @@ pub fn with_metrics(order: &[Metric], metrics: &[Metric]) -> Vec<Metric> {
 pub fn arrange(
     snapshot: Option<&argus_core::Snapshot>,
     order: &[Metric],
+    readings: Vec<Reading>,
+) -> Vec<Reading> {
+    arrange_with_external(snapshot, order, &[], readings)
+}
+
+/// Arranges readings by kind order (`order`) and external item ID order (`external_order`).
+pub fn arrange_with_external(
+    snapshot: Option<&argus_core::Snapshot>,
+    order: &[Metric],
+    external_order: &[String],
     mut readings: Vec<Reading>,
 ) -> Vec<Reading> {
     let lists = ["gpu", "disk", "network"].map(|kind| (kind, devices(snapshot, kind)));
     let rank =
         |reading: &Reading| match (reading.metric, &reading.device, device_kind(reading.metric)) {
-            (Metric::External, Some(id), _) => snapshot
-                .and_then(|s| s.external.iter().position(|item| item.id == *id))
-                .unwrap_or(usize::MAX),
+            (Metric::External, Some(id), _) => {
+                if let Some(pos) = external_order.iter().position(|entry| entry == id) {
+                    (0u8, pos)
+                } else if let Some(pos) =
+                    snapshot.and_then(|s| s.external.iter().position(|item| item.id == *id))
+                {
+                    (1u8, pos)
+                } else {
+                    (2u8, usize::MAX)
+                }
+            }
             (_, Some(key), Some(kind)) => lists
                 .iter()
                 .find(|(listed, _)| *listed == kind)
                 .and_then(|(_, list)| list.iter().position(|device| device.key == *key))
-                .map_or(usize::MAX, |position| position + 1),
-            _ => 0,
+                .map_or((2u8, usize::MAX), |position| (0u8, position + 1)),
+            _ => (0u8, 0),
         };
-    let kinds = arranged(order);
+    let has_plugins = order.contains(&Metric::External)
+        || readings
+            .iter()
+            .any(|reading| reading.metric == Metric::External);
+    let kinds = arranged_with_plugins(order, has_plugins);
     let kind_rank = |metric: Metric| {
         if metric == Metric::External {
-            Some(kinds.len())
+            kinds.iter().position(|kind| kind.key == "plugins")
         } else {
             kinds
                 .iter()
@@ -2873,5 +2960,99 @@ mod tests {
         let tg = taskbar_groups(&list, None);
         assert_eq!(tg[0].tone, TaskbarTone::Plugin);
         assert_eq!(tg[0].history, vec![0.1, 0.45]);
+    }
+
+    #[test]
+    fn plugins_kind_and_external_items_reorder_and_persist() {
+        use argus_core::plugins::ExternalItem;
+
+        let mut snap = snapshot();
+        snap.external = vec![
+            ExternalItem {
+                id: "magpie:route".into(),
+                provider: "magpie".into(),
+                provider_name: "Magpie".into(),
+                label: "Route".into(),
+                name: "Route".into(),
+                value: "Idle".into(),
+                widest: "Idle".into(),
+                ..Default::default()
+            },
+            ExternalItem {
+                id: "magpie:today".into(),
+                provider: "magpie".into(),
+                provider_name: "Magpie".into(),
+                label: "Magpie".into(),
+                name: "Today".into(),
+                value: "1.2M".into(),
+                widest: "888M".into(),
+                ..Default::default()
+            },
+            ExternalItem {
+                id: "weather:temp".into(),
+                provider: "weather".into(),
+                provider_name: "Weather".into(),
+                label: "Temp".into(),
+                name: "Room".into(),
+                value: "24C".into(),
+                widest: "88C".into(),
+                ..Default::default()
+            },
+        ];
+
+        // Moving "plugins" first puts Metric::External first in order and arranged readings.
+        let order = with_kinds(
+            &[],
+            &[
+                "plugins", "cpu", "memory", "gpu", "disk", "network", "other",
+            ],
+        );
+        assert_eq!(
+            arranged_with_plugins(&order, true)
+                .iter()
+                .map(|k| k.key)
+                .collect::<Vec<_>>(),
+            [
+                "plugins", "cpu", "memory", "gpu", "disk", "network", "other"
+            ]
+        );
+        // Reordering a built-in kind preserves Metric::External's position.
+        let preserved = with_metrics(&order, &[Metric::CpuPower, Metric::Cpu]);
+        assert_eq!(preserved[0], Metric::External);
+
+        // Moving magpie items leaves weather:temp in place.
+        let ext_order = with_external_order(
+            &[
+                "magpie:route".into(),
+                "magpie:today".into(),
+                "weather:temp".into(),
+            ],
+            &["magpie:today".into(), "magpie:route".into()],
+        );
+        assert_eq!(
+            ext_order,
+            vec![
+                "magpie:today".to_string(),
+                "magpie:route".to_string(),
+                "weather:temp".to_string(),
+            ]
+        );
+
+        let r_route = Reading::parse("external@magpie:route").unwrap();
+        let r_today = Reading::parse("external@magpie:today").unwrap();
+        let r_weather = Reading::parse("external@weather:temp").unwrap();
+        let r_cpu = Reading::from(Metric::Cpu);
+        let arranged_list = arrange_with_external(
+            Some(&snap),
+            &order,
+            &ext_order,
+            vec![
+                r_cpu.clone(),
+                r_route.clone(),
+                r_weather.clone(),
+                r_today.clone(),
+            ],
+        );
+        assert_eq!(arranged_list, vec![r_today, r_route, r_weather, r_cpu]);
     }
 }

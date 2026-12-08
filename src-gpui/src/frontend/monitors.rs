@@ -704,6 +704,14 @@ impl Desktop {
         }
     }
 
+    pub(in crate::frontend) fn monitor_external_order(&self, monitor: Monitor) -> &[String] {
+        let settings = &self.held.settings;
+        match monitor {
+            Monitor::Desktop => &settings.desktop_monitor.external_order,
+            Monitor::Taskbar => &settings.taskbar_monitor.external_order,
+        }
+    }
+
     pub(in crate::frontend) fn bits(&self) -> bool {
         self.prefs.get::<String>("netUnit", "bytes".into()) == "bits"
     }
@@ -966,7 +974,13 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let (readings, _) = self.monitor_readings(monitor);
-        let metrics = arrange(self.snapshot.as_deref(), &order, readings.to_vec());
+        let external_order = self.monitor_external_order(monitor);
+        let metrics = arrange_with_external(
+            self.snapshot.as_deref(),
+            &order,
+            external_order,
+            readings.to_vec(),
+        );
         let patch = match monitor {
             Monitor::Desktop => MonitorPatch::Desktop(crate::settings::DesktopMonitorPatch {
                 order: Some(order),
@@ -975,6 +989,36 @@ impl Desktop {
             }),
             Monitor::Taskbar => MonitorPatch::Taskbar(crate::settings::TaskbarMonitorPatch {
                 order: Some(order),
+                metrics: Some(metrics),
+                ..Default::default()
+            }),
+        };
+        self.change_monitor(patch, window, cx);
+    }
+
+    /// Reorders external plugin readings for `monitor`, updating saved order and active readings.
+    pub(in crate::frontend) fn arrange_external_readings(
+        &mut self,
+        monitor: Monitor,
+        external_order: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (readings, order) = self.monitor_readings(monitor);
+        let metrics = arrange_with_external(
+            self.snapshot.as_deref(),
+            order,
+            &external_order,
+            readings.to_vec(),
+        );
+        let patch = match monitor {
+            Monitor::Desktop => MonitorPatch::Desktop(crate::settings::DesktopMonitorPatch {
+                external_order: Some(external_order),
+                metrics: Some(metrics),
+                ..Default::default()
+            }),
+            Monitor::Taskbar => MonitorPatch::Taskbar(crate::settings::TaskbarMonitorPatch {
+                external_order: Some(external_order),
                 metrics: Some(metrics),
                 ..Default::default()
             }),
@@ -1536,6 +1580,19 @@ impl Desktop {
                 let (_, saved) = self.monitor_readings(monitor);
                 let order = with_metrics(saved, &metrics);
                 self.arrange_readings(monitor, order, window, cx);
+            }
+            TaskbarChoice::External(ids) => {
+                let saved = self.monitor_external_order(monitor).to_vec();
+                let mut baseline = saved.clone();
+                if let Some(snapshot) = self.snapshot.as_deref() {
+                    for item in &snapshot.external {
+                        if !baseline.contains(&item.id) {
+                            baseline.push(item.id.clone());
+                        }
+                    }
+                }
+                let next = with_external_order(&baseline, &ids);
+                self.arrange_external_readings(monitor, next, window, cx);
             }
             TaskbarChoice::Display(display) => {
                 // The monitor leaves the panel behind on the taskbar it was on.

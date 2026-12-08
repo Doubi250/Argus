@@ -1,7 +1,7 @@
 //! Built-in Magpie local gateway plugin provider.
 //!
 //! Queries `/v1/magpie/quotas?kept=1` (always with `?kept=1`), and optionally
-//! `/v1/magpie/usage/requests?period=today&limit=1` and
+//! `/v1/magpie/trace`, `/v1/magpie/usage/requests?period=today&limit=1`, and
 //! `/v1/magpie/concurrency`.
 
 use std::collections::HashMap;
@@ -84,6 +84,62 @@ struct ConcurrencyResponse {
     waiting: Option<u64>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TraceResponse {
+    totals: TraceTotals,
+    routes: Vec<TraceRoute>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TraceTotals {
+    requests: u64,
+    rerouted: u64,
+    errors: u64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TraceRoute {
+    agent: String,
+    model: String,
+    provider: String,
+    group: Option<TraceGroup>,
+    order: Vec<TraceOrderEntry>,
+    tries: Vec<TraceTry>,
+    done: bool,
+    status: u16,
+    ms: u64,
+    tokens: u64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TraceGroup {
+    name: String,
+    routing: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TraceOrderEntry {
+    id: String,
+    provider: String,
+    name: String,
+    model: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TraceTry {
+    id: String,
+    model: String,
+    status: u16,
+    ms: u64,
+    fail: Option<String>,
+}
+
 /// Polls configured Magpie endpoints and returns `(items, overall_error)`.
 pub fn poll_magpie(
     config: &MagpiePluginConfig,
@@ -92,6 +148,30 @@ pub fn poll_magpie(
     let base = config.base_url.trim_end_matches('/');
     let mut items = Vec::new();
     let mut errors = Vec::new();
+
+    let concurrency_body = if config.show_route || config.show_concurrency {
+        let url = format!("{base}/v1/magpie/concurrency");
+        match http.get_text(&url, &[], TIMEOUT) {
+            Ok(body) => Some(body),
+            Err(err) => {
+                errors.push(err);
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    if config.show_route {
+        let url = format!("{base}/v1/magpie/trace");
+        match http.get_text(&url, &[], TIMEOUT) {
+            Ok(body) => match parse_route(&body, concurrency_body.as_deref()) {
+                Ok(item) => items.push(item),
+                Err(err) => errors.push(err),
+            },
+            Err(err) => errors.push(err),
+        }
+    }
 
     if config.show_today_usage {
         let url = format!("{base}/v1/magpie/usage/requests?period=today&limit=1");
@@ -104,13 +184,11 @@ pub fn poll_magpie(
         }
     }
 
-    if config.show_concurrency {
-        let url = format!("{base}/v1/magpie/concurrency");
-        match http.get_text(&url, &[], TIMEOUT) {
-            Ok(body) => match parse_concurrency(&body) {
-                Ok(item) => items.push(item),
-                Err(err) => errors.push(err),
-            },
+    if config.show_concurrency
+        && let Some(body) = concurrency_body.as_deref()
+    {
+        match parse_concurrency(body) {
+            Ok(item) => items.push(item),
             Err(err) => errors.push(err),
         }
     }
@@ -131,6 +209,279 @@ pub fn poll_magpie(
         errors.into_iter().next()
     };
     (items, summary_error)
+}
+
+fn route_provider_name(route: &TraceRoute) -> String {
+    if let Some(matched) = route.order.iter().find(|entry| {
+        !entry.name.trim().is_empty()
+            && (entry.provider == route.provider || entry.id == route.provider)
+    }) {
+        return matched.name.trim().to_owned();
+    }
+    if !route.provider.trim().is_empty() {
+        return title_case_provider(route.provider.trim());
+    }
+    if let Some(group) = route.group.as_ref().filter(|g| !g.name.trim().is_empty()) {
+        return group.name.trim().to_owned();
+    }
+    if let Some(last) = route.model.rsplit('/').next().filter(|s| !s.is_empty()) {
+        return last.to_owned();
+    }
+    String::new()
+}
+
+fn active_target_label(active: &[serde_json::Value]) -> String {
+    let Some(first) = active.first() else {
+        return String::new();
+    };
+    for field in ["provider", "group", "model"] {
+        if let Some(raw) = first.get(field).and_then(|v| v.as_str()) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let short = if field == "model" {
+                    trimmed.rsplit('/').next().unwrap_or(trimmed)
+                } else {
+                    trimmed
+                };
+                return clipped_label(short, 12);
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn parse_route(
+    trace_json: &str,
+    concurrency_json: Option<&str>,
+) -> Result<ExternalItem, String> {
+    let trace: TraceResponse = serde_json::from_str(trace_json).map_err(|e| e.to_string())?;
+    let concurrency = concurrency_json
+        .and_then(|raw| serde_json::from_str::<ConcurrencyResponse>(raw).ok())
+        .unwrap_or_default();
+
+    let active_requests = concurrency
+        .requests
+        .unwrap_or(concurrency.active.len() as u64);
+    let waiting = concurrency.waiting.unwrap_or(0);
+    let in_flight = trace.routes.iter().rev().find(|route| !route.done);
+    let latest = in_flight.or_else(|| trace.routes.last());
+
+    let route_failed = latest.is_some_and(|route| {
+        route.done
+            && (route.status >= 400
+                || (route.status == 0
+                    && route
+                        .tries
+                        .last()
+                        .and_then(|attempt| attempt.fail.as_deref())
+                        .is_some_and(|fail| !fail.trim().is_empty())))
+    });
+    let route_rerouted = latest.is_some_and(|route| route.tries.len() > 1 && !route_failed);
+
+    let (value, level, state_text) = if active_requests > 0 || waiting > 0 || in_flight.is_some() {
+        let count = active_requests.max(u64::from(in_flight.is_some()));
+        let active_name = active_target_label(&concurrency.active);
+        let fallback_name = latest
+            .map(route_provider_name)
+            .filter(|name| !name.is_empty())
+            .map(|name| clipped_label(&name, 10))
+            .unwrap_or_default();
+        let target = if !active_name.is_empty() {
+            active_name
+        } else {
+            fallback_name
+        };
+        let value = if waiting > 0 {
+            if target.is_empty() {
+                format!("{count}+{waiting}")
+            } else {
+                format!("{count}+{waiting}→{target}")
+            }
+        } else if target.is_empty() {
+            tr!("plugins.magpie.routeActiveCount", count = count)
+        } else {
+            format!("{count}→{target}")
+        };
+        let level = if waiting > 0 {
+            ExternalLevel::High
+        } else {
+            ExternalLevel::Normal
+        };
+        let state_text = if waiting > 0 {
+            tr!(
+                "plugins.magpie.detail.routeStateWaiting",
+                active = count,
+                waiting = waiting
+            )
+        } else {
+            tr!("plugins.magpie.detail.routeStateActive", count = count)
+        };
+        (value, level, state_text)
+    } else if let Some(route) = latest {
+        let target = clipped_label(&route_provider_name(route), 12);
+        let target_prefix = if target.is_empty() {
+            PROVIDER_NAME.to_owned()
+        } else {
+            target
+        };
+        if route_failed {
+            let value = if route.status > 0 {
+                format!("{target_prefix} !{}", route.status)
+            } else {
+                format!("{target_prefix} ERR")
+            };
+            let level = if route.status >= 500 || route.status == 0 {
+                ExternalLevel::Critical
+            } else {
+                ExternalLevel::High
+            };
+            let state_text = if route.status > 0 {
+                tr!(
+                    "plugins.magpie.detail.routeStateError",
+                    status = route.status
+                )
+            } else {
+                "ERR".to_owned()
+            };
+            (value, level, state_text)
+        } else if route_rerouted {
+            let value = if route.ms > 0 {
+                format!("{target_prefix} ↻{}ms", route.ms)
+            } else {
+                format!("{target_prefix} ↻")
+            };
+            (
+                value,
+                ExternalLevel::High,
+                tr!("plugins.magpie.detail.routeStateRerouted"),
+            )
+        } else {
+            let value = if route.ms > 0 {
+                format!("{target_prefix} {}ms", route.ms)
+            } else {
+                target_prefix
+            };
+            (
+                value,
+                ExternalLevel::Normal,
+                tr!("plugins.magpie.detail.routeStateIdle"),
+            )
+        }
+    } else {
+        (
+            tr!("plugins.magpie.routeIdle"),
+            ExternalLevel::Normal,
+            tr!("plugins.magpie.detail.routeStateIdle"),
+        )
+    };
+
+    let mut details = vec![(tr!("plugins.magpie.detail.routeState"), state_text)];
+    if let Some(route) = latest {
+        let prov = route_provider_name(route);
+        let model = route.model.trim();
+        let last_route = match (prov.is_empty(), model.is_empty()) {
+            (false, false) => format!("{prov} · {model}"),
+            (false, true) => prov,
+            (true, false) => model.to_owned(),
+            (true, true) => String::new(),
+        };
+        if !last_route.is_empty() {
+            details.push((tr!("plugins.magpie.detail.lastRoute"), last_route));
+        }
+        if let Some(group) = route.group.as_ref().filter(|g| !g.name.trim().is_empty()) {
+            let group_text = if group.routing.trim().is_empty() {
+                group.name.trim().to_owned()
+            } else {
+                format!("{} ({})", group.name.trim(), group.routing.trim())
+            };
+            details.push((tr!("plugins.magpie.detail.routeGroup"), group_text));
+        }
+        if route.ms > 0 || route.tokens > 0 {
+            let metric_text = match (route.ms > 0, route.tokens > 0) {
+                (true, true) => {
+                    format!("{} ms · {}", route.ms, format_compact_tokens(route.tokens))
+                }
+                (true, false) => format!("{} ms", route.ms),
+                (false, true) => format_compact_tokens(route.tokens),
+                (false, false) => String::new(),
+            };
+            details.push((tr!("plugins.magpie.detail.latencyTokens"), metric_text));
+        }
+        if route.tries.len() > 1 {
+            let timeline = route
+                .tries
+                .iter()
+                .map(|attempt| {
+                    let who = if !attempt.id.trim().is_empty() {
+                        attempt.id.trim()
+                    } else {
+                        attempt.model.trim()
+                    };
+                    if attempt.status > 0 {
+                        format!("{who}({})", attempt.status)
+                    } else if attempt
+                        .fail
+                        .as_deref()
+                        .is_some_and(|f| !f.trim().is_empty())
+                    {
+                        format!("{who}(ERR)")
+                    } else {
+                        who.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" → ");
+            details.push((tr!("plugins.magpie.detail.routeTries"), timeline));
+        }
+    }
+    if trace.totals.requests > 0 || trace.totals.rerouted > 0 || trace.totals.errors > 0 {
+        details.push((
+            tr!("plugins.magpie.detail.routeTotals"),
+            tr!(
+                "plugins.magpie.detail.routeTotalsValue",
+                requests = trace.totals.requests,
+                rerouted = trace.totals.rerouted,
+                errors = trace.totals.errors
+            ),
+        ));
+    }
+
+    let tooltip = latest
+        .map(|route| {
+            let prov = route_provider_name(route);
+            let model = route.model.trim();
+            match (prov.is_empty(), model.is_empty()) {
+                (false, false) => format!("{PROVIDER_NAME} · {prov} · {model}"),
+                (false, true) => format!("{PROVIDER_NAME} · {prov}"),
+                (true, false) => format!("{PROVIDER_NAME} · {model}"),
+                (true, true) => tr!("plugins.magpie.routeIdle"),
+            }
+        })
+        .or_else(|| Some(tr!("plugins.magpie.routeIdle")));
+
+    let history_value = Some(if active_requests > 0 {
+        (active_requests as f32 / 4.0).clamp(0.2, 1.0)
+    } else if let Some(route) = latest {
+        (route.ms as f32 / 3000.0).clamp(0.05, 1.0)
+    } else {
+        0.0
+    });
+
+    Ok(ExternalItem {
+        id: "magpie:route".into(),
+        provider: PROVIDER_ID.into(),
+        provider_name: PROVIDER_NAME.into(),
+        label: tr!("plugins.magpie.routeShort"),
+        name: tr!("plugins.magpie.routeName"),
+        value,
+        widest: "SiliconFlow 999ms".into(),
+        tone: ExternalTone::Plugin,
+        level,
+        tooltip,
+        details,
+        history_value,
+        history: Vec::new(),
+    })
 }
 
 pub fn format_compact_tokens(tokens: u64) -> String {
@@ -690,9 +1041,100 @@ mod tests {
         }
         let http = RecordingHttp(std::sync::Mutex::new(Vec::new()));
         let cfg = MagpiePluginConfig::default();
-        let (_, err) = poll_magpie(&cfg, &http);
+        let (items, err) = poll_magpie(&cfg, &http);
         assert_eq!(err, None);
         let urls = http.0.lock().unwrap().clone();
         assert!(urls.iter().any(|u| u.ends_with("/v1/magpie/quotas?kept=1")));
+        assert!(urls.iter().any(|u| u.ends_with("/v1/magpie/trace")));
+        assert!(urls.iter().any(|u| u.ends_with("/v1/magpie/concurrency")));
+        assert_eq!(
+            items.first().map(|item| item.id.as_str()),
+            Some("magpie:route")
+        );
+    }
+
+    #[test]
+    fn parses_route_idle_active_waiting_rerouted_and_error() {
+        let idle = parse_route(
+            r#"{"totals":{"requests":0,"rerouted":0,"errors":0},"routes":[]}"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(idle.id, "magpie:route");
+        assert_eq!(idle.level, ExternalLevel::Normal);
+
+        let completed_payload = r#"{
+            "totals": {"requests": 12, "rerouted": 1, "errors": 0},
+            "routes": [{
+                "model": "claude-sonnet-4-5",
+                "provider": "anthropic",
+                "group": {"name": "default", "routing": "failover"},
+                "order": [{"id": "anthropic", "provider": "anthropic", "name": "Anthropic"}],
+                "tries": [{"id": "anthropic", "status": 200, "ms": 240}],
+                "done": true,
+                "status": 200,
+                "ms": 255,
+                "tokens": 1800
+            }]
+        }"#;
+        let ok_route = parse_route(
+            completed_payload,
+            Some(r#"{"active":[],"requests":0,"waiting":0}"#),
+        )
+        .unwrap();
+        assert_eq!(ok_route.value, "Anthropic 255ms");
+        assert_eq!(ok_route.level, ExternalLevel::Normal);
+
+        let active_route = parse_route(
+            completed_payload,
+            Some(r#"{"active":[{"provider":"codex"}],"requests":2,"waiting":0}"#),
+        )
+        .unwrap();
+        assert_eq!(active_route.value, "2→codex");
+        assert_eq!(active_route.level, ExternalLevel::Normal);
+
+        let waiting_route = parse_route(
+            completed_payload,
+            Some(r#"{"active":[{"provider":"codex"}],"requests":2,"waiting":1}"#),
+        )
+        .unwrap();
+        assert_eq!(waiting_route.value, "2+1→codex");
+        assert_eq!(waiting_route.level, ExternalLevel::High);
+
+        let rerouted_payload = r#"{
+            "totals": {"requests": 5, "rerouted": 1, "errors": 0},
+            "routes": [{
+                "model": "claude-sonnet-4-5",
+                "provider": "backup",
+                "order": [{"id": "backup", "provider": "backup", "name": "Backup"}],
+                "tries": [
+                    {"id": "primary", "status": 429, "ms": 80},
+                    {"id": "backup", "status": 200, "ms": 310}
+                ],
+                "done": true,
+                "status": 200,
+                "ms": 390,
+                "tokens": 500
+            }]
+        }"#;
+        let rerouted = parse_route(rerouted_payload, None).unwrap();
+        assert_eq!(rerouted.value, "Backup ↻390ms");
+        assert_eq!(rerouted.level, ExternalLevel::High);
+
+        let error_payload = r#"{
+            "totals": {"requests": 5, "rerouted": 0, "errors": 1},
+            "routes": [{
+                "model": "gpt-5",
+                "provider": "openai",
+                "order": [{"id": "openai", "provider": "openai", "name": "OpenAI"}],
+                "tries": [{"id": "openai", "status": 500, "ms": 120, "fail": "upstream error"}],
+                "done": true,
+                "status": 500,
+                "ms": 120
+            }]
+        }"#;
+        let errored = parse_route(error_payload, None).unwrap();
+        assert_eq!(errored.value, "OpenAI !500");
+        assert_eq!(errored.level, ExternalLevel::Critical);
     }
 }

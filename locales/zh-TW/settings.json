@@ -441,7 +441,8 @@
         "showTodayUsage": "顯示今日用量總覽",
         "showUsageCost": "用量附帶預估費用",
         "showConcurrency": "顯示目前請求並行數",
-        "url": "閘道位址"
+        "url": "閘道位址",
+        "showRoute": "顯示閘道路由狀態（Traffic）"
       }
     }
   },

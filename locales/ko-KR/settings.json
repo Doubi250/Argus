@@ -463,7 +463,8 @@
         "showTodayUsage": "오늘 사용량 요약 표시",
         "showUsageCost": "예상 비용 포함",
         "showConcurrency": "현재 동시 실행 표시",
-        "url": "게이트웨이 URL"
+        "url": "게이트웨이 URL",
+        "showRoute": "게이트웨이 라우트 상태 표시 (Traffic)"
       }
     }
   },

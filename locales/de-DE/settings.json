@@ -472,7 +472,8 @@
         "showTodayUsage": "Heutige Nutzung anzeigen",
         "showUsageCost": "Geschätzte Kosten einbeziehen",
         "showConcurrency": "Aktive Parallelität anzeigen",
-        "url": "Gateway-URL"
+        "url": "Gateway-URL",
+        "showRoute": "Gateway-Routingstatus anzeigen (Traffic)"
       }
     }
   },

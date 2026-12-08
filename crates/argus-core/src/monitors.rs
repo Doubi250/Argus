@@ -392,6 +392,13 @@ pub struct DesktopMonitor {
     /// keeps to it.
     #[serde(deserialize_with = "lenient_order")]
     pub order: Vec<Metric>,
+    /// Order of external plugin readings by item ID (e.g. `magpie:route`, `magpie:today`).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_monitor"
+    )]
+    pub external_order: Vec<String>,
     pub layout: DeskLayout,
     pub style: DeskStyle,
     pub grouping: DeskGrouping,
@@ -423,6 +430,7 @@ impl Default for DesktopMonitor {
             .map(Reading::from)
             .to_vec(),
             order: Vec::new(),
+            external_order: Vec::new(),
             layout: DeskLayout::default(),
             style: DeskStyle::default(),
             grouping: DeskGrouping::default(),
@@ -643,6 +651,13 @@ pub struct TaskbarMonitor {
     /// How its readings were arranged, as the desktop monitor's `order`.
     #[serde(deserialize_with = "lenient_order")]
     pub order: Vec<Metric>,
+    /// Order of external plugin readings by item ID (e.g. `magpie:route`, `magpie:today`).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_monitor"
+    )]
+    pub external_order: Vec<String>,
     pub place: TaskbarPlace,
     pub style: TaskbarStyle,
     /// The text's size, for every style.
@@ -753,6 +768,7 @@ impl Default for TaskbarMonitor {
                 .map(Reading::from)
                 .to_vec(),
             order: Vec::new(),
+            external_order: Vec::new(),
             place: TaskbarPlace::default(),
             style: TaskbarStyle::default(),
             size: TaskbarSize::default(),

@@ -316,8 +316,24 @@
         "usedShort": "Used: {value}",
         "remainingShort": "Remaining: {value}",
         "requestsValue": "{calls}",
-        "tokensPair": "{input} / {output}"
-      }
+        "tokensPair": "{input} / {output}",
+        "routeState": "Route Status",
+        "routeStateIdle": "Idle",
+        "routeStateActive": "{count} active",
+        "routeStateWaiting": "{active} active, {waiting} waiting",
+        "routeStateRerouted": "Succeeded after retry",
+        "routeStateError": "HTTP {status}",
+        "lastRoute": "Last Route",
+        "routeGroup": "Route Group",
+        "latencyTokens": "Latency / Tokens",
+        "routeTries": "Route Timeline",
+        "routeTotals": "Session Totals",
+        "routeTotalsValue": "{requests} req · {rerouted} rerouted · {errors} err"
+      },
+      "routeShort": "Route",
+      "routeName": "Magpie Route",
+      "routeIdle": "Idle",
+      "routeActiveCount": "{count} active"
     }
   }
 }

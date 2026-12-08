@@ -373,6 +373,7 @@ pub struct MagpiePluginPatch {
     pub enabled: Option<bool>,
     pub base_url: Option<String>,
     pub poll_seconds: Option<u32>,
+    pub show_route: Option<bool>,
     pub show_remaining: Option<bool>,
     pub show_today_usage: Option<bool>,
     pub show_usage_cost: Option<bool>,
@@ -402,6 +403,9 @@ impl PluginsPatch {
             }
             if let Some(poll_seconds) = magpie.poll_seconds {
                 settings.magpie.poll_seconds = poll_seconds;
+            }
+            if let Some(show_route) = magpie.show_route {
+                settings.magpie.show_route = show_route;
             }
             if let Some(show_remaining) = magpie.show_remaining {
                 settings.magpie.show_remaining = show_remaining;
@@ -877,6 +881,7 @@ mod tests {
                 enabled: true,
                 metrics: Metric::ALL.map(Reading::from).to_vec(),
                 order: vec![Metric::Disk, Metric::DiskTemperature, Metric::Cpu],
+                external_order: vec!["magpie:route".into()],
                 layout: DeskLayout::Strip,
                 style: DeskStyle::Curves,
                 grouping: DeskGrouping::Stripes,
@@ -896,6 +901,7 @@ mod tests {
                     .unwrap(),
                 ],
                 order: vec![Metric::Network, Metric::Memory],
+                external_order: vec!["magpie:route".into(), "magpie:today".into()],
                 place: TaskbarPlace::Start,
                 style: TaskbarStyle::Curves,
                 size: TaskbarSize::Large,

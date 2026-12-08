@@ -6,6 +6,7 @@ pub(crate) mod flyout;
 mod foreground;
 mod gdi_icon;
 pub(crate) mod hotkey;
+mod magpie_panel;
 mod main_wndproc;
 mod taskbar;
 mod taskbar_draw;
@@ -570,7 +571,7 @@ pub fn taskbar_lit() -> Option<(TaskbarTarget, [i32; 4], Vec<[i32; 4]>)> {
     taskbar::lit().map(|lit| (lit.target.clone(), lit.bounds(), lit.rects))
 }
 
-fn anchor_of(rect: [i32; 4]) -> Anchor {
+pub(super) fn anchor_of(rect: [i32; 4]) -> Anchor {
     anchor_around(rect_of(rect))
 }
 

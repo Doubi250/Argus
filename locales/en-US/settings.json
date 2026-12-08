@@ -472,7 +472,8 @@
         "showTodayUsage": "Show today's usage summary",
         "showUsageCost": "Include estimated cost",
         "showConcurrency": "Show active concurrency",
-        "url": "Gateway URL"
+        "url": "Gateway URL",
+        "showRoute": "Show gateway route status (Traffic)"
       }
     }
   },

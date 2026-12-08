@@ -7,7 +7,7 @@ use crate::app_command::{AppCommand, RequestMeta};
 use crate::frontend::widgets::Tone;
 use crate::settings::{MagpiePluginPatch, PluginsPatch};
 
-const POLL_SECONDS: [u32; 4] = [5, 15, 30, 60];
+const POLL_SECONDS: [u32; 5] = [2, 5, 15, 30, 60];
 
 impl Desktop {
     pub(super) fn plugins_card(&self, window: &mut Window, cx: &mut Context<Self>) -> SectionCard {
@@ -82,6 +82,30 @@ impl Desktop {
                     cx,
                 );
             },
+            cx,
+        );
+
+        let show_route = self.toggle(
+            "settings-plugins-magpie-route",
+            label("settings.data.plugins.magpie.showRoute"),
+            magpie.show_route,
+            false,
+            |this, on, window, cx| {
+                this.request(
+                    AppCommand::SetPlugins(PluginsPatch {
+                        magpie: Some(MagpiePluginPatch {
+                            show_route: Some(on),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    Some(Answer::Settings),
+                    RequestMeta::default(),
+                    window,
+                    cx,
+                );
+            },
+            window,
             cx,
         );
 
@@ -287,6 +311,10 @@ impl Desktop {
                 magpie_toggle,
             ))
             .child(row(label("settings.data.plugins.magpie.poll"), poll_select))
+            .child(row(
+                label("settings.data.plugins.magpie.showRoute"),
+                show_route,
+            ))
             .child(row(
                 label("settings.data.plugins.magpie.showRemaining"),
                 show_remaining,

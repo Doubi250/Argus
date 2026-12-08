@@ -25,6 +25,7 @@ pub struct DesktopMonitorPatch {
     pub enabled: Option<bool>,
     pub metrics: Option<Vec<Reading>>,
     pub order: Option<Vec<Metric>>,
+    pub external_order: Option<Vec<String>>,
     pub layout: Option<DeskLayout>,
     pub style: Option<DeskStyle>,
     pub grouping: Option<DeskGrouping>,
@@ -50,6 +51,9 @@ impl DesktopMonitorPatch {
         }
         if newer.order.is_some() {
             self.order = newer.order;
+        }
+        if newer.external_order.is_some() {
+            self.external_order = newer.external_order;
         }
         if newer.layout.is_some() {
             self.layout = newer.layout;
@@ -87,6 +91,9 @@ impl DesktopMonitorPatch {
         if let Some(order) = self.order {
             monitor.order = distinct(order);
         }
+        if let Some(external_order) = self.external_order {
+            monitor.external_order = distinct(external_order);
+        }
         if let Some(layout) = self.layout {
             monitor.layout = layout;
         }
@@ -121,6 +128,7 @@ pub struct TaskbarMonitorPatch {
     pub enabled: Option<bool>,
     pub metrics: Option<Vec<Reading>>,
     pub order: Option<Vec<Metric>>,
+    pub external_order: Option<Vec<String>>,
     pub place: Option<TaskbarPlace>,
     pub style: Option<TaskbarStyle>,
     pub size: Option<TaskbarSize>,
@@ -162,6 +170,9 @@ impl TaskbarMonitorPatch {
         }
         if newer.order.is_some() {
             self.order = newer.order;
+        }
+        if newer.external_order.is_some() {
+            self.external_order = newer.external_order;
         }
         if newer.place.is_some() {
             self.place = newer.place;
@@ -216,6 +227,9 @@ impl TaskbarMonitorPatch {
         }
         if let Some(order) = self.order {
             monitor.order = distinct(order);
+        }
+        if let Some(external_order) = self.external_order {
+            monitor.external_order = distinct(external_order);
         }
         if let Some(place) = self.place {
             monitor.place = place;
