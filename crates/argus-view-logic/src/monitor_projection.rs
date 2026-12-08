@@ -139,6 +139,7 @@ pub fn metric_key(metric: Metric) -> &'static str {
         Metric::DiskTemperature => "diskTemperature",
         Metric::Network => "network",
         Metric::Battery => "battery",
+        Metric::BatteryPower => "batteryPower",
         Metric::Uptime => "uptime",
     }
 }
@@ -394,7 +395,10 @@ pub const KINDS: [(&str, &[Metric]); 6] = [
         &[Metric::Disk, Metric::DiskActive, Metric::DiskTemperature],
     ),
     ("network", &[Metric::Network]),
-    ("other", &[Metric::Battery, Metric::Uptime]),
+    (
+        "other",
+        &[Metric::Battery, Metric::BatteryPower, Metric::Uptime],
+    ),
 ];
 
 fn kind_of(metric: Metric) -> usize {
@@ -980,6 +984,36 @@ pub fn gauges(
                         charge,
                     )
                 }
+                Metric::BatteryPower => {
+                    let rate_mw = hardware.and_then(|h| {
+                        let mut found = false;
+                        let mut sum = 0i64;
+                        for b in &h.batteries {
+                            if let Some(rate) = b.rate {
+                                found = true;
+                                sum += i64::from(rate);
+                            }
+                        }
+                        found.then_some(sum)
+                    });
+                    let power_w = rate_mw.and_then(|mw| finite(Some(mw as f64 / 1000.0)));
+                    single(
+                        power_w.map(|w| {
+                            if w.abs() < 0.05 {
+                                "0 W".into()
+                            } else if w > 0. {
+                                format!("+{} W", watts(w))
+                            } else {
+                                format!("-{} W", watts(-w))
+                            }
+                        }),
+                        format!("-{} W", crate::regional::number!("{:.1}", 88.8)),
+                        None,
+                        false,
+                        None,
+                        None,
+                    )
+                }
                 Metric::Uptime => single(
                     system
                         .map(|s| s.uptime_ms as f64)
@@ -1096,6 +1130,14 @@ pub fn gauges(
                             Scale::Percent,
                         )
                     }),
+                    Metric::BatteryPower => {
+                        hardware.and_then(|h| h.batteries.first()).map(|battery| {
+                            Trend::one(
+                                SeriesKey::BatteryRate(battery.info.id.clone()),
+                                Scale::Span,
+                            )
+                        })
+                    }
                     Metric::Uptime => None,
                 };
             let pair = match metric {
@@ -1403,7 +1445,7 @@ pub fn tone(metric: Metric) -> TaskbarTone {
         | Metric::GpuFan => TaskbarTone::Gpu,
         Metric::Disk | Metric::DiskActive | Metric::DiskTemperature => TaskbarTone::Disk,
         Metric::Network => TaskbarTone::Network,
-        Metric::Battery => TaskbarTone::Battery,
+        Metric::Battery | Metric::BatteryPower => TaskbarTone::Battery,
         Metric::Uptime => TaskbarTone::Plain,
     }
 }
@@ -1416,7 +1458,7 @@ pub fn taskbar_groups(gauges: &[Gauge], timeline: Option<&model::Timeline>) -> V
         .enumerate()
         .map(|(index, gauge)| {
             let t = tone(gauge.reading.metric);
-            let follows = matches!(t, TaskbarTone::Cpu | TaskbarTone::Gpu)
+            let follows = matches!(t, TaskbarTone::Cpu | TaskbarTone::Gpu | TaskbarTone::Battery)
                 && index > 0
                 && gauges[index - 1].reading.device == gauge.reading.device
                 && tone(gauges[index - 1].reading.metric) == t;
@@ -1561,7 +1603,7 @@ fn family(metric: Metric) -> u8 {
     match metric {
         Metric::Cpu | Metric::CpuTemperature | Metric::CpuClock | Metric::CpuPower => 0,
         Metric::Memory | Metric::MemoryUsed => 1,
-        Metric::Battery => 5,
+        Metric::Battery | Metric::BatteryPower => 5,
         Metric::Uptime => 6,
         metric => match device_kind(metric) {
             Some("gpu") => 2,
@@ -1865,6 +1907,7 @@ mod tests {
             Metric::GpuClock,
             Metric::GpuPower,
             Metric::GpuFan,
+            Metric::BatteryPower,
             Metric::Uptime,
         ];
         assert!(
@@ -1914,6 +1957,33 @@ mod tests {
         assert!(
             texts(&gauges(Some(&budget), &plain(&[Metric::GpuPower]), false)[0])[0]
                 .ends_with("% TDP")
+        );
+        let battery_rates = |rate: Option<i32>| Snapshot {
+            hardware: Hardware {
+                batteries: vec![BatteryStats {
+                    percent: 50.0,
+                    rate,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            texts(&gauges(Some(&battery_rates(Some(42_400))), &plain(&[Metric::BatteryPower]), false)[0]),
+            ["+42 W"]
+        );
+        assert_eq!(
+            texts(&gauges(Some(&battery_rates(Some(-8_400))), &plain(&[Metric::BatteryPower]), false)[0]),
+            ["-8.4 W"]
+        );
+        assert_eq!(
+            texts(&gauges(Some(&battery_rates(Some(0))), &plain(&[Metric::BatteryPower]), false)[0]),
+            ["0 W"]
+        );
+        assert_eq!(
+            texts(&gauges(Some(&battery_rates(None)), &plain(&[Metric::BatteryPower]), false)[0]),
+            [argus_core::i18n::text("format.missing")]
         );
     }
 
@@ -2492,7 +2562,10 @@ mod tests {
             key(&kinds),
             ["other", "disk", "cpu", "memory", "gpu", "network"]
         );
-        assert_eq!(kinds[0].metrics, [Metric::Uptime, Metric::Battery]);
+        assert_eq!(
+            kinds[0].metrics,
+            [Metric::Uptime, Metric::Battery, Metric::BatteryPower]
+        );
         assert_eq!(
             kinds[1].metrics,
             [Metric::DiskTemperature, Metric::Disk, Metric::DiskActive]
@@ -2517,11 +2590,15 @@ mod tests {
         let other = with_metrics(&order, &[Metric::Battery]);
         assert_eq!(
             arranged(&other)[0].metrics,
-            [Metric::Uptime, Metric::Battery]
+            [Metric::Uptime, Metric::Battery, Metric::BatteryPower]
         );
         assert_eq!(
-            arranged(&with_metrics(&order, &[Metric::Battery, Metric::Uptime]))[0].metrics,
-            [Metric::Battery, Metric::Uptime]
+            arranged(&with_metrics(
+                &order,
+                &[Metric::Battery, Metric::BatteryPower, Metric::Uptime]
+            ))[0]
+                .metrics,
+            [Metric::Battery, Metric::BatteryPower, Metric::Uptime]
         );
     }
 

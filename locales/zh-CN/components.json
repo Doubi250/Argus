@@ -147,7 +147,14 @@
     "battery": {
       "name": "电池",
       "short": "电池",
-      "option": "电量"
+      "option": "电量",
+      "tag": "电量"
+    },
+    "batteryPower": {
+      "name": "电池功耗",
+      "short": "电池",
+      "option": "功耗",
+      "tag": "功耗"
     },
     "uptime": {
       "name": "正常运行时间",
