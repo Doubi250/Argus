@@ -311,7 +311,19 @@
     "formFactor": "Factor de forma",
     "onboard": "Integrada",
     "type": "Tipo",
-    "reserved": "Reservada para hardware"
+    "reserved": "Reservada para hardware",
+    "release": {
+      "standard": "Liberar memoria",
+      "deep": "Limpieza profunda",
+      "running": "Liberando…",
+      "done": "{used} liberados",
+      "doneDeep": "{used} liberados, en espera {standby}",
+      "noChange": "Sin cambios apreciables",
+      "busy": "La liberación de memoria ya está en curso",
+      "elevationRequired": "Actualice el servicio privilegiado o ejecute como administrador",
+      "unsupported": "No compatible con este sistema",
+      "failed": "Error al liberar memoria"
+    }
   },
   "disk": {
     "performanceUnavailable": "Los contadores de rendimiento del disco no están disponibles temporalmente.",

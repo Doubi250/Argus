@@ -92,6 +92,7 @@ impl Desktop {
             "settings.data.releaseHidden.desc",
             vec![release],
         ));
+        cards.push(self.memory_release_card(window, cx));
         let byte_unit = ByteUnit::load(&self.prefs);
         let byte_units = self.select(
             "settings-byte-unit",
@@ -146,6 +147,168 @@ impl Desktop {
             vec![units],
         ));
         self.history_cards(cards, window, cx);
+    }
+
+    fn memory_release_card(&self, window: &mut Window, cx: &mut Context<Self>) -> SectionCard {
+        use crate::app_command::{AppCommand, RequestMeta};
+        use crate::settings::{MemoryReleaseMode, MemoryReleasePatch};
+
+        let mr = &self.held.settings.memory_release;
+        let auto_toggle = self.toggle(
+            "settings-memory-release-auto",
+            label("settings.data.memoryRelease.title"),
+            mr.automatic,
+            false,
+            |this, on, window, cx| {
+                this.request(
+                    AppCommand::SetMemoryRelease(MemoryReleasePatch {
+                        automatic: Some(on),
+                        ..Default::default()
+                    }),
+                    Some(Answer::Settings),
+                    RequestMeta::default(),
+                    window,
+                    cx,
+                );
+            },
+            window,
+            cx,
+        );
+        let modes = [MemoryReleaseMode::Standard, MemoryReleaseMode::Deep];
+        let mode_select = self.select(
+            "settings-memory-release-mode",
+            label("settings.data.memoryRelease.mode"),
+            vec![
+                label("performance.memory.release.standard"),
+                label("performance.memory.release.deep"),
+            ],
+            modes.iter().position(|m| *m == mr.mode),
+            false,
+            move |this, index, window, cx| {
+                this.request(
+                    AppCommand::SetMemoryRelease(MemoryReleasePatch {
+                        mode: Some(modes[index]),
+                        ..Default::default()
+                    }),
+                    Some(Answer::Settings),
+                    RequestMeta::default(),
+                    window,
+                    cx,
+                );
+            },
+            cx,
+        );
+        let thresholds = [70u8, 75, 80, 85, 90];
+        let threshold_select = self.select(
+            "settings-memory-release-threshold",
+            label("settings.data.memoryRelease.threshold"),
+            thresholds.iter().map(|v| format!("{v}%")).collect(),
+            thresholds.iter().position(|v| *v == mr.threshold_percent),
+            false,
+            move |this, index, window, cx| {
+                this.request(
+                    AppCommand::SetMemoryRelease(MemoryReleasePatch {
+                        threshold_percent: Some(thresholds[index]),
+                        ..Default::default()
+                    }),
+                    Some(Answer::Settings),
+                    RequestMeta::default(),
+                    window,
+                    cx,
+                );
+            },
+            cx,
+        );
+        let intervals = [5u32, 15, 30, 60];
+        let interval_select = self.select(
+            "settings-memory-release-interval",
+            label("settings.data.memoryRelease.interval"),
+            intervals
+                .iter()
+                .map(|m| tr!("settings.data.memoryRelease.everyMinutes", minutes = *m))
+                .collect(),
+            intervals.iter().position(|v| *v == mr.interval_minutes),
+            false,
+            move |this, index, window, cx| {
+                this.request(
+                    AppCommand::SetMemoryRelease(MemoryReleasePatch {
+                        interval_minutes: Some(intervals[index]),
+                        ..Default::default()
+                    }),
+                    Some(Answer::Settings),
+                    RequestMeta::default(),
+                    window,
+                    cx,
+                );
+            },
+            cx,
+        );
+        let skip_fg = self.toggle(
+            "settings-memory-release-skip-fg",
+            label("settings.data.memoryRelease.skipForeground"),
+            mr.skip_foreground,
+            false,
+            |this, on, window, cx| {
+                this.request(
+                    AppCommand::SetMemoryRelease(MemoryReleasePatch {
+                        skip_foreground: Some(on),
+                        ..Default::default()
+                    }),
+                    Some(Answer::Settings),
+                    RequestMeta::default(),
+                    window,
+                    cx,
+                );
+            },
+            window,
+            cx,
+        );
+        let p = self.nav.palette;
+        let row = |name: String, control: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .py(px(4.))
+                .child(
+                    div()
+                        .text_size(theme::font(12.5))
+                        .text_color(p.muted)
+                        .child(name),
+                )
+                .child(control)
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(row(label("settings.data.memoryRelease.mode"), mode_select))
+            .child(row(
+                label("settings.data.memoryRelease.threshold"),
+                threshold_select,
+            ))
+            .child(row(
+                label("settings.data.memoryRelease.interval"),
+                interval_select,
+            ))
+            .child(row(
+                label("settings.data.memoryRelease.skipForeground"),
+                skip_fg,
+            ))
+            .into_any_element();
+        let title = label("settings.data.memoryRelease.title");
+        let desc = label("settings.data.memoryRelease.desc");
+        let element = self.setting_card(
+            "memoryRelease",
+            self.glyph("SparkleIcon"),
+            title.clone(),
+            Some(desc.clone().into_any_element()),
+            None,
+            vec![auto_toggle],
+            Some(body),
+        );
+        SectionCard::new(element, [title, desc])
     }
 
     pub(in crate::frontend) fn clear_history(

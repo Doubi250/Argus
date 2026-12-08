@@ -307,7 +307,19 @@
     "formFactor": "Bauform",
     "onboard": "Onboard",
     "type": "Typ",
-    "reserved": "Für Hardware reserviert"
+    "reserved": "Für Hardware reserviert",
+    "release": {
+      "standard": "Speicher freigeben",
+      "deep": "Tiefenbereinigung",
+      "running": "Freigabe…",
+      "done": "{used} freigegeben",
+      "doneDeep": "{used} freigegeben, Standby {standby}",
+      "noChange": "Keine messbare Änderung",
+      "busy": "Speicherfreigabe läuft bereits",
+      "elevationRequired": "Privilegierten Dienst aktualisieren oder als Administrator ausführen",
+      "unsupported": "Auf diesem System nicht unterstützt",
+      "failed": "Speicherfreigabe fehlgeschlagen"
+    }
   },
   "disk": {
     "performanceUnavailable": "Festplattenleistungsindikatoren sind vorübergehend nicht verfügbar.",

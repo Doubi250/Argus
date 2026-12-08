@@ -446,6 +446,15 @@
       "desktop": "Die Desktopanzeige ist eingeschaltet: Dieses Intervall gilt derzeit nicht, Daten werden alle {seconds} s erfasst.",
       "taskbar": "Die Taskleistenanzeige ist eingeschaltet: Dieses Intervall gilt derzeit nicht, Daten werden alle {seconds} s erfasst.",
       "both": "Desktop- und Taskleistenanzeige sind eingeschaltet: Dieses Intervall gilt derzeit nicht, Daten werden alle {seconds} s erfasst."
+    },
+    "memoryRelease": {
+      "title": "Automatische Speicherfreigabe",
+      "desc": "Bereinigt regelmäßig Arbeitssätze ab dem Schwellenwert; Mittelklick auf die Taskleistenanzeige startet sofort.",
+      "mode": "Standardmodus",
+      "threshold": "Schwellenwert",
+      "interval": "Prüfintervall",
+      "everyMinutes": "Alle {minutes} Min.",
+      "skipForeground": "Vordergrundfenster bei Automatik überspringen"
     }
   },
   "rules": {

@@ -289,6 +289,7 @@ fn operation_name(operation: &PrivilegedOperation) -> &'static str {
             "set packaged service start type in registry"
         }
         PrivilegedOperation::CloseConnection { .. } => "close TCP connection",
+        PrivilegedOperation::ReleaseMemoryDeep => "release system memory lists",
     }
 }
 
@@ -338,7 +339,9 @@ fn guards_itself(operation: &PrivilegedOperation) -> bool {
         | PrivilegedOperation::ServiceStartType { .. }
         | PrivilegedOperation::DeleteService { .. }
         | PrivilegedOperation::ServiceStartTypeRegistry { .. } => true,
-        PrivilegedOperation::CloseConnection { .. } => false,
+        PrivilegedOperation::CloseConnection { .. } | PrivilegedOperation::ReleaseMemoryDeep => {
+            false
+        }
     }
 }
 

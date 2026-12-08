@@ -572,6 +572,8 @@ impl Desktop {
                 watch_generation: None,
                 watch_query_at: None,
                 hundred_place: Rc::default(),
+                memory_releasing: false,
+                memory_release_report: None,
             },
             charts: state::ChartRuntime {
                 timeline: model::Timeline::new(),

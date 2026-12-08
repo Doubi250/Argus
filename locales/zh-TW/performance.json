@@ -295,7 +295,19 @@
     "formFactor": "外形規格",
     "onboard": "主機板內建",
     "type": "類型",
-    "reserved": "為硬體保留"
+    "reserved": "為硬體保留",
+    "release": {
+      "standard": "釋放記憶體",
+      "deep": "深度清理",
+      "running": "釋放中…",
+      "done": "已釋放 {used}",
+      "doneDeep": "已釋放 {used}，待命快取 {standby}",
+      "noChange": "無明顯變化",
+      "busy": "正在執行記憶體釋放",
+      "elevationRequired": "需更新特權服務或以系統管理員身分執行",
+      "unsupported": "目前系統不支援此操作",
+      "failed": "記憶體釋放失敗"
+    }
   },
   "disk": {
     "title": "磁碟 {index}",

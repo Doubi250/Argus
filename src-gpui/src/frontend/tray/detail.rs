@@ -640,6 +640,85 @@ impl Flyout {
             }))
             .child(div().flex().flex_col().children(rows).children(empty))
             .children(rest)
+            .when(device == Device::Memory, |card| {
+                use argus_core::memory_release::MemoryReleaseMode;
+                let releasing = self.readings.memory_releasing;
+                let action_btn =
+                    |id: &'static str, glyph: &str, text: String, mode: MemoryReleaseMode| {
+                        let base = div()
+                            .id(id)
+                            .role(Role::Button)
+                            .aria_label(text.clone())
+                            .h(px(28.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(p.stroke)
+                            .text_size(theme::font(12.))
+                            .text_color(if releasing { p.faint } else { p.ink })
+                            .child(icon(glyph, color).size(px(13.)).flex_shrink_0())
+                            .child(text);
+                        if releasing {
+                            base.opacity(0.6).into_any_element()
+                        } else {
+                            base.hover(move |s| s.bg(p.hover))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.ask(Ask::ReleaseMemory(mode), window, cx);
+                                }))
+                                .into_any_element()
+                        }
+                    };
+                card.child(
+                    div()
+                        .mx(px(12.))
+                        .mt(px(6.))
+                        .pt(px(8.))
+                        .border_t_1()
+                        .border_color(p.stroke)
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(action_btn(
+                                    "detail-release-standard",
+                                    "MemoryIcon",
+                                    if releasing {
+                                        label("performance.memory.release.running")
+                                    } else {
+                                        label("performance.memory.release.standard")
+                                    },
+                                    MemoryReleaseMode::Standard,
+                                ))
+                                .child(action_btn(
+                                    "detail-release-deep",
+                                    "SparkleIcon",
+                                    label("performance.memory.release.deep"),
+                                    MemoryReleaseMode::Deep,
+                                )),
+                        )
+                        .when_some(
+                            self.readings
+                                .memory_release_note
+                                .clone()
+                                .filter(|_| !releasing),
+                            |row, note| {
+                                row.child(
+                                    div()
+                                        .text_size(theme::font(11.5))
+                                        .text_color(p.muted)
+                                        .child(note),
+                                )
+                            },
+                        ),
+                )
+            })
             .child(footer)
             .children(self.detail_menu(&detail, p, cx))
     }

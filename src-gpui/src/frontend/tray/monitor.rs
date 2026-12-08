@@ -132,18 +132,17 @@ impl Flyout {
                     &[],
                 ))
         });
-        let mut footer_button =
-            |id: &'static str, glyph: &str, name: String, choice: TaskbarChoice| {
-                self.pressable(id, name.clone(), Ask::Taskbar(choice), p.hover, cx)
-                    .h(px(30.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .text_size(theme::font(12.5))
-                    .child(icon(glyph, p.muted).size(px(15.)))
-                    .child(name)
-            };
+        let mut footer_button = |id: &'static str, glyph: &str, name: String, ask: Ask| {
+            self.pressable(id, name.clone(), ask, p.hover, cx)
+                .h(px(30.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .text_size(theme::font(12.5))
+                .child(icon(glyph, p.muted).size(px(15.)))
+                .child(name)
+        };
         div()
             .flex()
             .flex_col()
@@ -187,13 +186,23 @@ impl Flyout {
                         "monitor-settings",
                         "SettingsIcon",
                         label("components.taskbar.panel.settings"),
-                        TaskbarChoice::Settings,
+                        Ask::Taskbar(TaskbarChoice::Settings),
+                    ))
+                    .child(footer_button(
+                        "monitor-release-memory",
+                        "MemoryIcon",
+                        if self.readings.memory_releasing {
+                            label("performance.memory.release.running")
+                        } else {
+                            label("performance.memory.release.standard")
+                        },
+                        Ask::ReleaseMemory(argus_core::memory_release::MemoryReleaseMode::Standard),
                     ))
                     .child(footer_button(
                         "monitor-hide",
                         "PowerIcon",
                         label("components.taskbar.panel.hide"),
-                        TaskbarChoice::Hide,
+                        Ask::Taskbar(TaskbarChoice::Hide),
                     )),
             )
     }

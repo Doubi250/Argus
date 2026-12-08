@@ -303,6 +303,12 @@ impl Desktop {
                 }
                 return;
             }
+            Ok(AppReply::MemoryReleased(report)) => {
+                self.perf.memory_releasing = false;
+                self.perf.memory_release_report = Some(report.clone());
+                self.notify_memory_release(&report);
+                self.refresh_tray(cx);
+            }
             Ok(reply) => {
                 // Read off this thread, it may predate a theme or language
                 // chosen here since (`settings_reply`).
@@ -361,6 +367,10 @@ impl Desktop {
                 }
             }
             Err(error) => {
+                if pending.command.command_name() == "release_memory" {
+                    self.perf.memory_releasing = false;
+                    self.refresh_tray(cx);
+                }
                 if pending.cache == Some(Answer::Settings) {
                     self.send_queued_monitor_changes(window, cx);
                 }
@@ -452,6 +462,10 @@ impl Desktop {
                 // The card of the readings with no room and the monitor's
                 // panel list them anew.
                 HostEvent::TaskbarCut => self.refresh_tray(cx),
+                HostEvent::TaskbarReleaseMemory => {
+                    let mode = self.held.settings.memory_release.mode;
+                    self.release_memory(mode, window, cx);
+                }
                 HostEvent::TrayWarm { soon } => self.schedule_tray_warm(soon, window, cx),
                 HostEvent::FilesDropped(paths) => {
                     changed = true;

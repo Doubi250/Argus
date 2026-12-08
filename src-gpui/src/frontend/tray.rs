@@ -194,6 +194,10 @@ pub(in crate::frontend) struct Readings {
     /// The reading of the taskbar monitor the pointer rests on
     /// (`Kind::Detail`).
     detail: Option<detail::Detail>,
+    /// Memory release in flight from the UI.
+    memory_releasing: bool,
+    /// Summary of the latest memory release.
+    memory_release_note: Option<String>,
 }
 
 /// What the flyouts can ask of the desktop.
@@ -215,6 +219,8 @@ enum Ask {
     /// The processes of an application, by their key
     /// (`model::application_key`), to be ended once confirmed; and its name.
     End(String, String),
+    /// Trigger working-set or deep memory release without leaving the flyout.
+    ReleaseMemory(argus_core::memory_release::MemoryReleaseMode),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -769,6 +775,23 @@ impl Flyout {
             }
             return;
         }
+        if let Ask::ReleaseMemory(mode) = ask {
+            if self.readings.memory_releasing {
+                return;
+            }
+            self.readings.memory_releasing = true;
+            let desktop = self.desktop.clone();
+            let handle = self.desktop_window;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = desktop.update(cx, |desktop, cx| {
+                        desktop.release_memory(mode, window, cx);
+                    });
+                });
+            });
+            cx.notify();
+            return;
+        }
         let host = self.host.clone();
         // A program's folder opens in Explorer, leaving the window as it is.
         let shows = !matches!(ask, Ask::Pause | Ask::Quit | Ask::Locate(_));
@@ -804,7 +827,11 @@ impl Flyout {
                         cx,
                     ),
                     Ask::End(key, name) => desktop.end_application(&key, name, window, cx),
-                    Ask::Open | Ask::Update | Ask::Quit | Ask::Taskbar(_) => {}
+                    Ask::Open
+                    | Ask::Update
+                    | Ask::Quit
+                    | Ask::Taskbar(_)
+                    | Ask::ReleaseMemory(_) => {}
                 });
             });
         });
@@ -1513,6 +1540,7 @@ impl Desktop {
     /// What the flyouts show now. `full_panel` adds the four 60-sample curves
     /// and the three busiest processes that only the quick panel displays.
     fn tray_readings(&self, full_panel: bool) -> Readings {
+        let (memory_releasing, memory_release_note) = self.memory_release_status();
         let menu = self.held.settings.tray_menu == TrayMenu::Menu;
         let Some(snapshot) = self.snapshot.as_ref() else {
             return Readings {
@@ -1523,6 +1551,8 @@ impl Desktop {
                     String::new()
                 },
                 menu,
+                memory_releasing,
+                memory_release_note,
                 ..Default::default()
             };
         };
@@ -1566,6 +1596,8 @@ impl Desktop {
                 update,
                 paused: self.paused,
                 menu,
+                memory_releasing,
+                memory_release_note,
                 ..Default::default()
             };
         }
@@ -1675,6 +1707,8 @@ impl Desktop {
             menu,
             cut: Vec::new(),
             detail: None,
+            memory_releasing,
+            memory_release_note,
         }
     }
 
@@ -2038,10 +2072,15 @@ impl Desktop {
         let readings = match kind {
             Kind::Cut => self.cut_readings(),
             Kind::Detail => match reading.and_then(|reading| self.reading_detail(&reading)) {
-                Some(detail) => Readings {
-                    detail: Some(detail),
-                    ..Readings::default()
-                },
+                Some(detail) => {
+                    let (memory_releasing, memory_release_note) = self.memory_release_status();
+                    Readings {
+                        detail: Some(detail),
+                        memory_releasing,
+                        memory_release_note,
+                        ..Readings::default()
+                    }
+                }
                 None => {
                     self.close_tray(Some(Kind::Detail), cx);
                     return;
@@ -2162,8 +2201,11 @@ impl Desktop {
                 .filter(|readings| !readings.cut.is_empty())
                 .map(|readings| (Kind::Cut, readings)),
             crate::shell::TaskbarTarget::Reading(key) => self.reading_detail(&key).map(|detail| {
+                let (memory_releasing, memory_release_note) = self.memory_release_status();
                 let readings = Readings {
                     detail: Some(detail),
+                    memory_releasing,
+                    memory_release_note,
                     ..Readings::default()
                 };
                 (Kind::Detail, readings)

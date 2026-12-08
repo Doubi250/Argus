@@ -160,6 +160,7 @@ pub fn execute(operation: Operation, context: &Context, client_pid: u32) -> Repl
             remote_address,
             remote_port,
         } => connections::close_tcp(&local_address, local_port, &remote_address, remote_port),
+        Operation::ReleaseMemoryDeep {} => argus_core::memory_release::purge_system_memory_lists(),
     };
     result.map_or_else(Reply::Error, |_| Reply::Done)
 }

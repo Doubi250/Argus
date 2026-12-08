@@ -295,7 +295,19 @@
     "formFactor": "폼 팩터",
     "onboard": "메인보드 내장",
     "type": "유형",
-    "reserved": "하드웨어 예약"
+    "reserved": "하드웨어 예약",
+    "release": {
+      "standard": "메모리 정리",
+      "deep": "정밀 정리",
+      "running": "정리 중…",
+      "done": "{used} 확보",
+      "doneDeep": "{used} 확보, 대기 캐시 {standby}",
+      "noChange": "눈에 띄는 변화 없음",
+      "busy": "메모리 정리가 이미 실행 중",
+      "elevationRequired": "권한 서비스를 업데이트하거나 관리자 권한으로 실행",
+      "unsupported": "이 시스템에서는 지원되지 않음",
+      "failed": "메모리 정리 실패"
+    }
   },
   "disk": {
     "title": "디스크 {index}",

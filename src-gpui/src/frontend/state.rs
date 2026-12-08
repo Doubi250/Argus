@@ -125,6 +125,10 @@ pub(in crate::frontend) struct PerformanceState {
     pub watch_query_at: Option<i64>,
     /// Where the About page left room for the hundred dots (`hundred`).
     pub hundred_place: Rc<RefCell<hundred::Place>>,
+    /// Memory release operation in flight from UI/taskbar.
+    pub memory_releasing: bool,
+    /// Latest memory release report for inline UI feedback.
+    pub memory_release_report: Option<argus_core::memory_release::MemoryReleaseReport>,
 }
 
 /// What a fixture run keeps in place of an effect on the system, or is told

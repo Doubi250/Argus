@@ -28,6 +28,7 @@ pub mod history;
 pub mod i18n;
 pub mod identity;
 pub mod leaks;
+pub mod memory_release;
 pub mod meta;
 pub mod monitors;
 #[cfg(windows)]

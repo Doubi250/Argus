@@ -83,6 +83,7 @@ pub enum Operation {
         remote_address: String,
         remote_port: u16,
     },
+    ReleaseMemoryDeep {},
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -280,7 +281,8 @@ impl Operation {
             | Self::NetworkSnapshot
             | Self::SensorSnapshot {}
             | Self::DiskSnapshot {}
-            | Self::RestoreTaskManager => {}
+            | Self::RestoreTaskManager
+            | Self::ReleaseMemoryDeep {} => {}
         }
         Ok(())
     }
@@ -594,6 +596,15 @@ mod tests {
                 r#"{"op":"terminate","pid":5,"create_time":1,"force":true}"#
             )
             .is_err()
+        );
+        assert!(
+            serde_json::from_str::<Operation>(r#"{"op":"releaseMemoryDeep"}"#)
+                .unwrap()
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            serde_json::from_str::<Operation>(r#"{"op":"releaseMemoryDeep","extra":1}"#).is_err()
         );
     }
 }

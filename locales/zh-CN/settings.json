@@ -437,6 +437,15 @@
       "desktop": "桌面监控已开启，此间隔暂不生效，实际每 {seconds} 秒采样。",
       "taskbar": "任务栏监控已开启，此间隔暂不生效，实际每 {seconds} 秒采样。",
       "both": "桌面监控与任务栏监控已开启，此间隔暂不生效，实际每 {seconds} 秒采样。"
+    },
+    "memoryRelease": {
+      "title": "自动内存清理",
+      "desc": "定期检查内存占用并在达到阈值时自动释放工作集，可在任务栏中键触发或通过特权服务清理备用缓存。",
+      "mode": "默认清理模式",
+      "threshold": "触发阈值",
+      "interval": "检查间隔",
+      "everyMinutes": "每 {minutes} 分钟",
+      "skipForeground": "自动清理时跳过前台窗口"
     }
   },
   "rules": {

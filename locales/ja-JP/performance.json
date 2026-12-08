@@ -303,7 +303,19 @@
     "formFactor": "フォーム ファクター",
     "onboard": "オンボード",
     "type": "種類",
-    "reserved": "ハードウェア予約済み"
+    "reserved": "ハードウェア予約済み",
+    "release": {
+      "standard": "メモリ解放",
+      "deep": "ディープクリーン",
+      "running": "解放中…",
+      "done": "{used} を解放",
+      "doneDeep": "{used} を解放、スタンバイ {standby}",
+      "noChange": "大きな変化なし",
+      "busy": "メモリ解放を実行中",
+      "elevationRequired": "特権サービスの更新または管理者としての実行が必要です",
+      "unsupported": "このシステムでは非対応",
+      "failed": "メモリ解放に失敗"
+    }
   },
   "disk": {
     "performanceUnavailable": "ディスク パフォーマンス カウンターは一時的に利用できません。",

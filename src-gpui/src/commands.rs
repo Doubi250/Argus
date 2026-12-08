@@ -46,8 +46,8 @@ pub use settings::{
     privileged_service_status, resume_hotkey, rule_stats, save_change, set_administrator_mode,
     set_ai_access, set_autostart, set_background_intervals, set_close_to_tray, set_desktop_monitor,
     set_graphics_adapter, set_hardware_acceleration, set_hotkey, set_hotkey_enabled,
-    set_kernel_sensors, set_language, set_rules, set_taskbar_monitor, set_theme, set_thresholds,
-    set_tray, set_update_notify, set_whats_new, suspend_hotkey,
+    set_kernel_sensors, set_language, set_memory_release, set_rules, set_taskbar_monitor,
+    set_theme, set_thresholds, set_tray, set_update_notify, set_whats_new, suspend_hotkey,
 };
 pub use updates::{
     check_update, install_update, open_channel, open_community, open_download_page, open_homepage,
@@ -220,6 +220,7 @@ fn to_service_operation(op: &PrivilegedOperation) -> Operation {
             remote_address: remote_address.clone(),
             remote_port: *remote_port,
         },
+        PrivilegedOperation::ReleaseMemoryDeep => Operation::ReleaseMemoryDeep {},
     }
 }
 
@@ -290,6 +291,20 @@ pub fn open_log_dir(app: &Host) -> Result<(), String> {
 /// Native file or folder picker.
 pub fn pick_path(_app: &Host, folder: bool, task: Option<bool>) -> Option<String> {
     app_commands::pick_path(&HostShellPort(None), folder, task)
+}
+
+/// Releases user working sets and, in Deep mode, system memory lists.
+pub fn release_memory(
+    app: &Host,
+    mode: argus_core::memory_release::MemoryReleaseMode,
+) -> argus_core::memory_release::MemoryReleaseReport {
+    let settings = app.settings().get().memory_release;
+    argus_app::memory_release::run_release(
+        &settings,
+        mode,
+        app.app().elevated,
+        &ServicePrivilegeRouter,
+    )
 }
 
 #[cfg(test)]

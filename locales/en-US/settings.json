@@ -446,6 +446,15 @@
       "desktop": "The desktop monitor is on: this interval does not apply, and sampling runs every {seconds} s.",
       "taskbar": "The taskbar monitor is on: this interval does not apply, and sampling runs every {seconds} s.",
       "both": "The desktop and taskbar monitors are on: this interval does not apply, and sampling runs every {seconds} s."
+    },
+    "memoryRelease": {
+      "title": "Automatic memory release",
+      "desc": "Periodically trims working sets when RAM usage reaches the threshold; middle-click on the taskbar monitor triggers a release immediately.",
+      "mode": "Default mode",
+      "threshold": "Threshold",
+      "interval": "Check interval",
+      "everyMinutes": "Every {minutes} min",
+      "skipForeground": "Skip foreground window on automatic release"
     }
   },
   "rules": {

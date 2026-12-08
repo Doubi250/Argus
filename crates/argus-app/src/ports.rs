@@ -100,6 +100,7 @@ pub enum PrivilegedOperation {
         remote_address: String,
         remote_port: u16,
     },
+    ReleaseMemoryDeep,
 }
 
 /// Reply returned by a privileged service execution.

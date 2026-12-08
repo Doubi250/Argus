@@ -295,7 +295,19 @@
     "formFactor": "外形规格",
     "onboard": "板载",
     "type": "类型",
-    "reserved": "为硬件保留"
+    "reserved": "为硬件保留",
+    "release": {
+      "standard": "释放内存",
+      "deep": "深度清理",
+      "running": "释放中…",
+      "done": "已释放 {used}",
+      "doneDeep": "已释放 {used}，待机缓存 {standby}",
+      "noChange": "无明显变化",
+      "busy": "正在执行内存释放",
+      "elevationRequired": "需更新特权服务或以管理员身份运行",
+      "unsupported": "当前系统不支持此操作",
+      "failed": "内存释放失败"
+    }
   },
   "disk": {
     "title": "磁盘 {index}",

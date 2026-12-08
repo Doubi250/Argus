@@ -311,7 +311,19 @@
     "formFactor": "Format",
     "onboard": "Intégrée",
     "type": "Type",
-    "reserved": "Réservée au matériel"
+    "reserved": "Réservée au matériel",
+    "release": {
+      "standard": "Libérer la mémoire",
+      "deep": "Nettoyage profond",
+      "running": "Libération…",
+      "done": "{used} libérés",
+      "doneDeep": "{used} libérés, veille {standby}",
+      "noChange": "Aucun changement notable",
+      "busy": "Une libération mémoire est déjà en cours",
+      "elevationRequired": "Mettez à jour le service privilégié ou exécutez en administrateur",
+      "unsupported": "Non pris en charge sur ce système",
+      "failed": "Échec de la libération mémoire"
+    }
   },
   "disk": {
     "performanceUnavailable": "Les compteurs de performances du disque sont temporairement indisponibles.",

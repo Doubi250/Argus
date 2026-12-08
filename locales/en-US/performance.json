@@ -307,7 +307,19 @@
     "formFactor": "Form factor",
     "onboard": "Onboard",
     "type": "Type",
-    "reserved": "Hardware reserved"
+    "reserved": "Hardware reserved",
+    "release": {
+      "standard": "Release memory",
+      "deep": "Deep clean",
+      "running": "Releasing…",
+      "done": "Released {used}",
+      "doneDeep": "Released {used}, standby {standby}",
+      "noChange": "No measurable change",
+      "busy": "Memory release is already running",
+      "elevationRequired": "Update the privileged service or run as administrator",
+      "unsupported": "Not supported on this system",
+      "failed": "Memory release failed"
+    }
   },
   "disk": {
     "title": "Disk {index}",

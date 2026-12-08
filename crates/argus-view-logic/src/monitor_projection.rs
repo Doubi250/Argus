@@ -1035,111 +1035,107 @@ pub fn gauges(
                 .map_or(Level::Normal, |(bounds, value)| bounds.level(value));
             // Where the timeline keeps the reading's recent values.
             use model::SeriesKey;
-            let trend =
-                match metric {
-                    Metric::Cpu => Some(Trend::one(SeriesKey::SystemCpu, Scale::Percent)),
-                    Metric::CpuTemperature => {
-                        Some(Trend::one(SeriesKey::CpuTemperature, Scale::Percent))
-                    }
-                    Metric::CpuClock => Some(Trend::one(SeriesKey::CpuMhz, Scale::Span)),
-                    Metric::CpuPower => Some(Trend::one(
-                        if hardware.is_some_and(|h| h.power.package.is_some()) {
-                            SeriesKey::PowerPackage
-                        } else {
-                            SeriesKey::PowerCores
-                        },
-                        Scale::Span,
-                    )),
-                    Metric::Memory | Metric::MemoryUsed => Some(Trend::one(
-                        SeriesKey::SystemMemUsed,
-                        Scale::Of(system.map_or(0., |s| s.mem_total as f64)),
-                    )),
-                    Metric::Gpu => gpu
-                        .map(|g| Trend::one(SeriesKey::GpuUtil(g.info.id.clone()), Scale::Percent)),
-                    Metric::GpuTemperature => gpu.map(|g| {
-                        Trend::one(SeriesKey::GpuTemperature(g.info.id.clone()), Scale::Percent)
-                    }),
-                    Metric::GpuMemory => gpu.map(|g| {
-                        Trend::one(
-                            SeriesKey::GpuDedicatedUsed(g.info.id.clone()),
-                            Scale::Of(g.info.dedicated_total as f64),
-                        )
-                    }),
-                    Metric::GpuClock => gpu.map(|g| {
-                        Trend::one(SeriesKey::GpuClockMhz(g.info.id.clone()), Scale::Span)
-                    }),
-                    Metric::GpuPower => match gpu {
-                        Some(g) if g.board_power.is_none() => Some(Trend::one(
-                            SeriesKey::GpuPower(g.info.id.clone()),
-                            Scale::Percent,
-                        )),
-                        Some(g) => Some(Trend::one(
-                            SeriesKey::GpuBoardPower(g.info.id.clone()),
-                            Scale::Span,
-                        )),
-                        None => None,
+            let trend = match metric {
+                Metric::Cpu => Some(Trend::one(SeriesKey::SystemCpu, Scale::Percent)),
+                Metric::CpuTemperature => {
+                    Some(Trend::one(SeriesKey::CpuTemperature, Scale::Percent))
+                }
+                Metric::CpuClock => Some(Trend::one(SeriesKey::CpuMhz, Scale::Span)),
+                Metric::CpuPower => Some(Trend::one(
+                    if hardware.is_some_and(|h| h.power.package.is_some()) {
+                        SeriesKey::PowerPackage
+                    } else {
+                        SeriesKey::PowerCores
                     },
-                    Metric::GpuFan => gpu
-                        .map(|g| Trend::one(SeriesKey::GpuFanRpm(g.info.id.clone()), Scale::Span)),
-                    Metric::Disk => Some(match &device {
-                        None => Trend::one(SeriesKey::TotalsDisk, Scale::Peak(RATE_FLOOR)),
-                        Some(_) => Trend::new(
-                            disk_list
-                                .iter()
-                                .flat_map(|disk| {
-                                    [
-                                        SeriesKey::DiskRead(disk.info.index),
-                                        SeriesKey::DiskWrite(disk.info.index),
-                                    ]
-                                })
-                                .collect(),
-                            Combine::Sum,
-                            Scale::Peak(RATE_FLOOR),
-                        ),
-                    }),
-                    Metric::DiskActive => Some(Trend::new(
-                        disk_list
-                            .iter()
-                            .map(|disk| SeriesKey::DiskActive(disk.info.index))
-                            .collect(),
-                        Combine::Max,
+                    Scale::Span,
+                )),
+                Metric::Memory | Metric::MemoryUsed => Some(Trend::one(
+                    SeriesKey::SystemMemUsed,
+                    Scale::Of(system.map_or(0., |s| s.mem_total as f64)),
+                )),
+                Metric::Gpu => {
+                    gpu.map(|g| Trend::one(SeriesKey::GpuUtil(g.info.id.clone()), Scale::Percent))
+                }
+                Metric::GpuTemperature => gpu.map(|g| {
+                    Trend::one(SeriesKey::GpuTemperature(g.info.id.clone()), Scale::Percent)
+                }),
+                Metric::GpuMemory => gpu.map(|g| {
+                    Trend::one(
+                        SeriesKey::GpuDedicatedUsed(g.info.id.clone()),
+                        Scale::Of(g.info.dedicated_total as f64),
+                    )
+                }),
+                Metric::GpuClock => {
+                    gpu.map(|g| Trend::one(SeriesKey::GpuClockMhz(g.info.id.clone()), Scale::Span))
+                }
+                Metric::GpuPower => match gpu {
+                    Some(g) if g.board_power.is_none() => Some(Trend::one(
+                        SeriesKey::GpuPower(g.info.id.clone()),
                         Scale::Percent,
                     )),
-                    Metric::DiskTemperature => hottest.map(|disk| {
-                        Trend::one(SeriesKey::DiskTemperature(disk.info.index), Scale::Percent)
-                    }),
-                    Metric::Network => Some(match &device {
-                        None => Trend::one(SeriesKey::TotalsNetwork, Scale::Peak(RATE_FLOOR)),
-                        Some(_) => Trend::new(
-                            nic_list
-                                .iter()
-                                .flat_map(|nic| {
-                                    [
-                                        SeriesKey::NicRx(nic.info.id.clone()),
-                                        SeriesKey::NicTx(nic.info.id.clone()),
-                                    ]
-                                })
-                                .collect(),
-                            Combine::Sum,
-                            Scale::Peak(RATE_FLOOR),
-                        ),
-                    }),
-                    Metric::Battery => hardware.and_then(|h| h.batteries.first()).map(|battery| {
-                        Trend::one(
-                            SeriesKey::BatteryPercent(battery.info.id.clone()),
-                            Scale::Percent,
-                        )
-                    }),
-                    Metric::BatteryPower => {
-                        hardware.and_then(|h| h.batteries.first()).map(|battery| {
-                            Trend::one(
-                                SeriesKey::BatteryRate(battery.info.id.clone()),
-                                Scale::Span,
-                            )
-                        })
-                    }
-                    Metric::Uptime => None,
-                };
+                    Some(g) => Some(Trend::one(
+                        SeriesKey::GpuBoardPower(g.info.id.clone()),
+                        Scale::Span,
+                    )),
+                    None => None,
+                },
+                Metric::GpuFan => {
+                    gpu.map(|g| Trend::one(SeriesKey::GpuFanRpm(g.info.id.clone()), Scale::Span))
+                }
+                Metric::Disk => Some(match &device {
+                    None => Trend::one(SeriesKey::TotalsDisk, Scale::Peak(RATE_FLOOR)),
+                    Some(_) => Trend::new(
+                        disk_list
+                            .iter()
+                            .flat_map(|disk| {
+                                [
+                                    SeriesKey::DiskRead(disk.info.index),
+                                    SeriesKey::DiskWrite(disk.info.index),
+                                ]
+                            })
+                            .collect(),
+                        Combine::Sum,
+                        Scale::Peak(RATE_FLOOR),
+                    ),
+                }),
+                Metric::DiskActive => Some(Trend::new(
+                    disk_list
+                        .iter()
+                        .map(|disk| SeriesKey::DiskActive(disk.info.index))
+                        .collect(),
+                    Combine::Max,
+                    Scale::Percent,
+                )),
+                Metric::DiskTemperature => hottest.map(|disk| {
+                    Trend::one(SeriesKey::DiskTemperature(disk.info.index), Scale::Percent)
+                }),
+                Metric::Network => Some(match &device {
+                    None => Trend::one(SeriesKey::TotalsNetwork, Scale::Peak(RATE_FLOOR)),
+                    Some(_) => Trend::new(
+                        nic_list
+                            .iter()
+                            .flat_map(|nic| {
+                                [
+                                    SeriesKey::NicRx(nic.info.id.clone()),
+                                    SeriesKey::NicTx(nic.info.id.clone()),
+                                ]
+                            })
+                            .collect(),
+                        Combine::Sum,
+                        Scale::Peak(RATE_FLOOR),
+                    ),
+                }),
+                Metric::Battery => hardware.and_then(|h| h.batteries.first()).map(|battery| {
+                    Trend::one(
+                        SeriesKey::BatteryPercent(battery.info.id.clone()),
+                        Scale::Percent,
+                    )
+                }),
+                Metric::BatteryPower => hardware.and_then(|h| h.batteries.first()).map(|battery| {
+                    Trend::one(SeriesKey::BatteryRate(battery.info.id.clone()), Scale::Span)
+                }),
+                Metric::Uptime => None,
+            };
             let pair = match metric {
                 Metric::Disk => Some([
                     Trend::new(
@@ -1458,8 +1454,10 @@ pub fn taskbar_groups(gauges: &[Gauge], timeline: Option<&model::Timeline>) -> V
         .enumerate()
         .map(|(index, gauge)| {
             let t = tone(gauge.reading.metric);
-            let follows = matches!(t, TaskbarTone::Cpu | TaskbarTone::Gpu | TaskbarTone::Battery)
-                && index > 0
+            let follows = matches!(
+                t,
+                TaskbarTone::Cpu | TaskbarTone::Gpu | TaskbarTone::Battery
+            ) && index > 0
                 && gauges[index - 1].reading.device == gauge.reading.device
                 && tone(gauges[index - 1].reading.metric) == t;
             if !follows {
@@ -1970,19 +1968,43 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            texts(&gauges(Some(&battery_rates(Some(42_400))), &plain(&[Metric::BatteryPower]), false)[0]),
+            texts(
+                &gauges(
+                    Some(&battery_rates(Some(42_400))),
+                    &plain(&[Metric::BatteryPower]),
+                    false
+                )[0]
+            ),
             ["+42 W"]
         );
         assert_eq!(
-            texts(&gauges(Some(&battery_rates(Some(-8_400))), &plain(&[Metric::BatteryPower]), false)[0]),
+            texts(
+                &gauges(
+                    Some(&battery_rates(Some(-8_400))),
+                    &plain(&[Metric::BatteryPower]),
+                    false
+                )[0]
+            ),
             ["-8.4 W"]
         );
         assert_eq!(
-            texts(&gauges(Some(&battery_rates(Some(0))), &plain(&[Metric::BatteryPower]), false)[0]),
+            texts(
+                &gauges(
+                    Some(&battery_rates(Some(0))),
+                    &plain(&[Metric::BatteryPower]),
+                    false
+                )[0]
+            ),
             ["0 W"]
         );
         assert_eq!(
-            texts(&gauges(Some(&battery_rates(None)), &plain(&[Metric::BatteryPower]), false)[0]),
+            texts(
+                &gauges(
+                    Some(&battery_rates(None)),
+                    &plain(&[Metric::BatteryPower]),
+                    false
+                )[0]
+            ),
             [argus_core::i18n::text("format.missing")]
         );
     }

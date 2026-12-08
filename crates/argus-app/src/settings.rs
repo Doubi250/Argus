@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use argus_core::history::{HistoryDetail, HistoryLimit, HistoryOptions, RecordGroups, Recording};
 use argus_core::i18n::Locale;
+pub use argus_core::memory_release::{MemoryReleaseMode, MemoryReleaseSettings};
 use argus_core::rules::ProcessRule;
 pub use graphics::{GraphicsAdapter, SelectedAdapter, adapter_ordinals};
 pub use monitors::{DesktopMonitorPatch, TaskbarMonitorPatch, ThresholdsPatch};
@@ -277,6 +278,9 @@ pub struct Settings {
     /// Which graphics card draws the interface while `hardware_acceleration` is on.
     #[serde(deserialize_with = "lenient_monitor")]
     pub graphics_adapter: GraphicsAdapter,
+    /// Standard/deep working-set and standby memory reclamation settings.
+    #[serde(deserialize_with = "lenient_monitor")]
+    pub memory_release: MemoryReleaseSettings,
 }
 
 impl Default for Settings {
@@ -315,7 +319,43 @@ impl Default for Settings {
             whats_new: true,
             hardware_acceleration: true,
             graphics_adapter: GraphicsAdapter::default(),
+            memory_release: MemoryReleaseSettings::default(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryReleasePatch {
+    pub automatic: Option<bool>,
+    pub mode: Option<MemoryReleaseMode>,
+    pub threshold_percent: Option<u8>,
+    pub interval_minutes: Option<u32>,
+    pub skip_foreground: Option<bool>,
+    pub exclusions: Option<Vec<String>>,
+}
+
+impl MemoryReleasePatch {
+    pub fn apply(self, settings: &mut MemoryReleaseSettings) {
+        if let Some(automatic) = self.automatic {
+            settings.automatic = automatic;
+        }
+        if let Some(mode) = self.mode {
+            settings.mode = mode;
+        }
+        if let Some(threshold_percent) = self.threshold_percent {
+            settings.threshold_percent = threshold_percent;
+        }
+        if let Some(interval_minutes) = self.interval_minutes {
+            settings.interval_minutes = interval_minutes;
+        }
+        if let Some(skip_foreground) = self.skip_foreground {
+            settings.skip_foreground = skip_foreground;
+        }
+        if let Some(exclusions) = self.exclusions {
+            settings.exclusions = exclusions;
+        }
+        *settings = std::mem::take(settings).sanitized();
     }
 }
 
@@ -455,6 +495,7 @@ impl Settings {
         // A hand edit to a limit: values that cannot be used, holds on offer
         // nowhere.
         self.thresholds = std::mem::take(&mut self.thresholds).sanitized();
+        self.memory_release = std::mem::take(&mut self.memory_release).sanitized();
     }
 
     /// The sampler's cadences while minimized and while in the tray.

@@ -34,11 +34,22 @@ unsafe extern "system" {
         output: *mut core::ffi::c_void,
         output_len: u32,
     ) -> NTSTATUS;
+    pub fn NtSetSystemInformation(
+        class: SYSTEM_INFORMATION_CLASS,
+        information: *const core::ffi::c_void,
+        length: u32,
+    ) -> NTSTATUS;
 }
 
 pub const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
 pub const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
 pub const STATUS_BUFFER_OVERFLOW: i32 = 0x8000_0005_u32 as i32;
+pub const STATUS_ACCESS_DENIED: i32 = 0xC000_0022_u32 as i32;
+pub const STATUS_PRIVILEGE_NOT_HELD: i32 = 0xC000_0061_u32 as i32;
+
+pub const MEMORY_EMPTY_WORKING_SETS: i32 = 2;
+pub const MEMORY_FLUSH_MODIFIED_LIST: i32 = 3;
+pub const MEMORY_PURGE_STANDBY_LIST: i32 = 4;
 
 pub const SYSTEM_PROCESS_ID_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
 pub const SYSTEM_BASIC_PROCESS_INFORMATION: SYSTEM_INFORMATION_CLASS =
@@ -62,6 +73,52 @@ pub struct SystemMemoryListInformation {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SystemMemoryListInformation>() == 176);
+
+/// Queries total standby list bytes using `SYSTEM_MEMORY_LIST_INFORMATION`.
+pub fn query_standby_bytes(page: u64, total: u64) -> Option<u64> {
+    if page == 0 || total == 0 {
+        return None;
+    }
+    let mut lists = SystemMemoryListInformation::default();
+    let mut returned = 0u32;
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_MEMORY_LIST_INFORMATION,
+            (&mut lists as *mut SystemMemoryListInformation).cast(),
+            std::mem::size_of_val(&lists) as u32,
+            &mut returned,
+        )
+    };
+    if status.is_err() || returned as usize != std::mem::size_of_val(&lists) {
+        return None;
+    }
+    let standby = lists
+        .page_count_by_priority
+        .iter()
+        .try_fold(0_u64, |sum, count| sum.checked_add(*count as u64))?
+        .checked_mul(page)?;
+    (standby <= total).then_some(standby)
+}
+
+/// Issues a `SYSTEM_MEMORY_LIST_COMMAND` via `NtSetSystemInformation`.
+pub fn set_system_memory_list_command(mut command: i32) -> Result<(), crate::error::ActionError> {
+    let status = unsafe {
+        NtSetSystemInformation(
+            SYSTEM_MEMORY_LIST_INFORMATION,
+            (&raw mut command).cast(),
+            std::mem::size_of_val(&command) as u32,
+        )
+    };
+    if status.is_ok() {
+        return Ok(());
+    }
+    if status.0 == STATUS_PRIVILEGE_NOT_HELD || status.0 == STATUS_ACCESS_DENIED {
+        return Err(crate::error::ActionError::AccessDenied);
+    }
+    Err(crate::error::ActionError::Os {
+        code: status.0 as u32,
+    })
+}
 
 pub const SYSTEM_STORE_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(109);
 pub const SYSTEM_STORE_INFORMATION_VERSION: u32 = 1;

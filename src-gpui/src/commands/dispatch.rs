@@ -316,6 +316,12 @@ pub fn execute(host: &Host, command: AppCommand) -> Result<AppReply, HostActionE
         AppCommand::SetKernelSensors { enabled } => Ok(AppReply::Settings(
             commands::set_kernel_sensors(host, enabled)?,
         )),
+        AppCommand::SetMemoryRelease(patch) => Ok(AppReply::Settings(
+            commands::set_memory_release(host, patch)?,
+        )),
+        AppCommand::ReleaseMemory { mode } => Ok(AppReply::MemoryReleased(
+            commands::release_memory(host, mode),
+        )),
         AppCommand::ClearHistory => {
             commands::clear_history(host)?;
             Ok(AppReply::Unit)

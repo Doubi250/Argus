@@ -449,6 +449,15 @@
       "desktop": "Le moniteur de bureau est activé : cet intervalle ne s’applique pas, l’échantillonnage a lieu toutes les {seconds} s.",
       "taskbar": "Le moniteur de barre des tâches est activé : cet intervalle ne s’applique pas, l’échantillonnage a lieu toutes les {seconds} s.",
       "both": "Les moniteurs de bureau et de barre des tâches sont activés : cet intervalle ne s’applique pas, l’échantillonnage a lieu toutes les {seconds} s."
+    },
+    "memoryRelease": {
+      "title": "Libération automatique de la mémoire",
+      "desc": "Réduit périodiquement les jeux de travail au-delà du seuil ; un clic central sur la barre des tâches déclenche la libération.",
+      "mode": "Mode par défaut",
+      "threshold": "Seuil",
+      "interval": "Intervalle de vérification",
+      "everyMinutes": "Toutes les {minutes} min",
+      "skipForeground": "Ignorer la fenêtre active lors du nettoyage automatique"
     }
   },
   "rules": {

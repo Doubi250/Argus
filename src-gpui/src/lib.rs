@@ -393,6 +393,14 @@ pub fn run() -> anyhow::Result<()> {
             }
         });
     }
+    if !options.test && options.fixture.is_none() {
+        let host_for_mem = host.clone();
+        argus_app::memory_release::spawn_scheduler(
+            move || host_for_mem.settings().get().memory_release,
+            elevated,
+            Arc::new(commands::ServicePrivilegeRouter),
+        );
+    }
     if update_worker {
         updater::start(&host);
     }

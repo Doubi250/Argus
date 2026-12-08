@@ -686,7 +686,7 @@ pub(crate) mod tests {
             send(
                 raw.0,
                 &Request {
-                    protocol: 14,
+                    protocol: crate::PROTOCOL + 1,
                     operation: op,
                 },
                 None,

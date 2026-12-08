@@ -404,13 +404,12 @@ impl Desktop {
             // The battery is offered where there is one, or once chosen.
             if group == "other"
                 && hardware.is_none_or(|h| h.batteries.is_empty())
-                && !chosen.iter().any(|reading| {
-                    matches!(reading.metric, Metric::Battery | Metric::BatteryPower)
-                })
+                && !chosen
+                    .iter()
+                    .any(|reading| matches!(reading.metric, Metric::Battery | Metric::BatteryPower))
             {
-                only.metrics.retain(|metric| {
-                    !matches!(metric, Metric::Battery | Metric::BatteryPower)
-                });
+                only.metrics
+                    .retain(|metric| !matches!(metric, Metric::Battery | Metric::BatteryPower));
             }
             return vec![only];
         };

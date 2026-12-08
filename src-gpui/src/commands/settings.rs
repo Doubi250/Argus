@@ -10,8 +10,9 @@ use crate::autostart;
 use crate::hotkey::HotkeyError;
 use crate::native_runtime::{Host, HostEvent};
 use crate::settings::{
-    DesktopMonitorPatch, GraphicsAdapter, HostGraphicsPort, Language, SettingsView,
-    TaskbarMonitorPatch, Theme, ThresholdsPatch, TrayIcon, TrayMenu, Unsaved, graphics_adapter_log,
+    DesktopMonitorPatch, GraphicsAdapter, HostGraphicsPort, Language, MemoryReleasePatch,
+    SettingsView, TaskbarMonitorPatch, Theme, ThresholdsPatch, TrayIcon, TrayMenu, Unsaved,
+    graphics_adapter_log,
 };
 use crate::shell::hotkey::{HotkeyChange, HotkeyFinish};
 
@@ -294,5 +295,12 @@ pub fn set_kernel_sensors(app: &Host, enabled: bool) -> Result<SettingsView, Str
         &ServicePrivilegeRouter,
         enabled,
     )?;
+    Ok(settings_view(app))
+}
+
+pub fn set_memory_release(app: &Host, patch: MemoryReleasePatch) -> Result<SettingsView, String> {
+    app.settings()
+        .update(|settings| patch.apply(&mut settings.memory_release))
+        .map_err(|error| argus_core::os_message::io_error(&error))?;
     Ok(settings_view(app))
 }

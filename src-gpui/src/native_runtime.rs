@@ -138,6 +138,8 @@ pub enum HostEvent {
     /// The readings the taskbar monitor has no room for changed
     /// (`shell::taskbar_cut`).
     TaskbarCut,
+    /// Middle-click on the taskbar monitor requests a memory release.
+    TaskbarReleaseMemory,
     FilesDropped(Vec<String>),
     TaskManagerReady,
     WindowPicked(WindowPickOutcome),
@@ -168,6 +170,7 @@ impl HostEvent {
             Self::TaskbarMonitor(_) => "argus-taskbar-monitor",
             Self::TaskbarCard(_) => "argus-taskbar-card",
             Self::TaskbarCut => "argus-taskbar-cut",
+            Self::TaskbarReleaseMemory => "argus-taskbar-release-memory",
             Self::FilesDropped(_) => "argus-files-dropped",
             Self::TaskManagerReady => "argus-taskmgr-ready",
             Self::WindowPicked(_) => "argus-window-picked",

@@ -449,6 +449,15 @@
       "desktop": "El monitor de escritorio está activado: este intervalo no se aplica y el muestreo se realiza cada {seconds} s.",
       "taskbar": "El monitor en la barra de tareas está activado: este intervalo no se aplica y el muestreo se realiza cada {seconds} s.",
       "both": "El monitor de escritorio y el de la barra de tareas están activados: este intervalo no se aplica y el muestreo se realiza cada {seconds} s."
+    },
+    "memoryRelease": {
+      "title": "Liberación automática de memoria",
+      "desc": "Recorta periódicamente los conjuntos de trabajo al alcanzar el umbral; clic central en la barra de tareas la ejecuta al instante.",
+      "mode": "Modo predeterminado",
+      "threshold": "Umbral",
+      "interval": "Intervalo de comprobación",
+      "everyMinutes": "Cada {minutes} min",
+      "skipForeground": "Omitir ventana en primer plano en limpieza automática"
     }
   },
   "rules": {

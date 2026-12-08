@@ -415,6 +415,15 @@
       "desktop": "桌面監控已開啟，此間隔暫不生效，實際每 {seconds} 秒取樣。",
       "taskbar": "工作列監控已開啟，此間隔暫不生效，實際每 {seconds} 秒取樣。",
       "both": "桌面監控與工作列監控已開啟，此間隔暫不生效，實際每 {seconds} 秒取樣。"
+    },
+    "memoryRelease": {
+      "title": "自動記憶體清理",
+      "desc": "定期檢查記憶體佔用並在達到閾值時自動釋放工作集，可在工作列中鍵觸發或透過特權服務清理待命快取。",
+      "mode": "預設清理模式",
+      "threshold": "觸發閾值",
+      "interval": "檢查間隔",
+      "everyMinutes": "每 {minutes} 分鐘",
+      "skipForeground": "自動清理時略過前景視窗"
     }
   },
   "rules": {

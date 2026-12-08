@@ -99,6 +99,8 @@ pub(crate) enum Action {
     Leave = 6,
     /// The readings the monitor has no room for changed (`cut`).
     Cut = 7,
+    /// A middle click: release memory according to settings.
+    ReleaseMemory = 8,
 }
 
 impl Action {
@@ -111,6 +113,7 @@ impl Action {
             5 => Action::Rest,
             6 => Action::Leave,
             7 => Action::Cut,
+            8 => Action::ReleaseMemory,
             _ => return None,
         })
     }
@@ -685,9 +688,15 @@ unsafe extern "system" fn window_procedure(
             with_worker(|worker| worker.ask(Action::Press));
             LRESULT(0)
         }
+        WM_MBUTTONUP => {
+            with_worker(|worker| worker.ask(Action::ReleaseMemory));
+            LRESULT(0)
+        }
         // Handled here: passed on, they would reach the taskbar and open
         // its own menu.
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK | WM_CONTEXTMENU => LRESULT(0),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_RBUTTONDBLCLK | WM_CONTEXTMENU => {
+            LRESULT(0)
+        }
         WM_DESTROY => {
             with_worker(|worker| {
                 if worker.window == Some(hwnd) {

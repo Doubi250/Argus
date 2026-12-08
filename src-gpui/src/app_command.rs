@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 use crate::explorer::RestartError;
 use crate::hotkey::HotkeyError;
 use crate::settings::{
-    DesktopMonitorPatch, GraphicsAdapter, HistoryOptionsPatch, Language, SettingsView,
-    TaskbarMonitorPatch, Theme, ThresholdsPatch, TrayIcon, TrayMenu, UpdateChannel, UpdateRoute,
+    DesktopMonitorPatch, GraphicsAdapter, HistoryOptionsPatch, Language, MemoryReleaseMode,
+    MemoryReleasePatch, SettingsView, TaskbarMonitorPatch, Theme, ThresholdsPatch, TrayIcon,
+    TrayMenu, UpdateChannel, UpdateRoute,
 };
 use crate::tasks::{TaskError, TaskOptions};
 use crate::updater::{InstallError, UpdateStatus};
@@ -21,6 +22,7 @@ use argus_core::details::ProcessDetails;
 use argus_core::filelock::LockReport;
 use argus_core::hardware::disk_details::DiskDetails;
 use argus_core::history;
+use argus_core::memory_release::MemoryReleaseReport;
 use argus_core::rules::{ProcessRule, RuleStats};
 use argus_core::services::{ServiceAction, ServiceInfo, StartType};
 use argus_core::startup::StartupItem;
@@ -664,6 +666,10 @@ pub enum AppCommand {
     SetKernelSensors {
         enabled: bool,
     },
+    SetMemoryRelease(MemoryReleasePatch),
+    ReleaseMemory {
+        mode: MemoryReleaseMode,
+    },
     ClearHistory,
     Quit,
     UpdateStatus,
@@ -834,6 +840,7 @@ pub enum AppReply {
     Startup(Vec<StartupItem>),
     Connections(Vec<Connection>),
     LockReport(LockReport),
+    MemoryReleased(MemoryReleaseReport),
     Batch(BatchReply),
 }
 
@@ -881,6 +888,9 @@ impl AppReply {
             Self::Startup(v) => serde_json::to_value(v).expect("serializable startup items"),
             Self::Connections(v) => serde_json::to_value(v).expect("serializable connections"),
             Self::LockReport(v) => serde_json::to_value(v).expect("serializable lock report"),
+            Self::MemoryReleased(v) => {
+                serde_json::to_value(v).expect("serializable memory release report")
+            }
             Self::Batch(v) => json!({
                 "kind": v.kind,
                 "command": v.command,
@@ -947,8 +957,12 @@ impl AppReply {
             | "history_move"
             | "history_reset_dir"
             | "set_kernel_sensors"
+            | "set_memory_release"
             | "set_update_settings" => serde_json::from_value(value)
                 .map(Self::Settings)
+                .map_err(|_| decode_err()),
+            "release_memory" => serde_json::from_value(value)
+                .map(Self::MemoryReleased)
                 .map_err(|_| decode_err()),
             "privileged_service_status" | "manage_privileged_service" => {
                 serde_json::from_value(value)
@@ -1088,6 +1102,8 @@ impl AppCommand {
             Self::HistoryResetDir { .. } => "history_reset_dir",
             Self::HistoryOpenDir => "history_open_dir",
             Self::SetKernelSensors { .. } => "set_kernel_sensors",
+            Self::SetMemoryRelease(_) => "set_memory_release",
+            Self::ReleaseMemory { .. } => "release_memory",
             Self::ClearHistory => "clear_history",
             Self::Quit => "quit",
             Self::UpdateStatus => "update_status",
@@ -1312,6 +1328,7 @@ impl AppCommand {
                 | Self::SetDesktopMonitor(_)
                 | Self::SetTaskbarMonitor(_)
                 | Self::SetThresholds(_)
+                | Self::SetMemoryRelease(_)
         )
     }
 

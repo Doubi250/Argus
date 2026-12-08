@@ -2,7 +2,38 @@
 use super::super::super::units::{ByteUnit, ByteUnitExt, GIGA, MEGA};
 use super::super::super::*;
 use super::{MAIN_MIN, gb, gb_symbol, missing};
+use crate::frontend::widgets::ButtonExt;
+use argus_core::memory_release::{MemoryReleaseMode, MemoryReleaseReport, MemoryReleaseStatus};
 use charts::{ChartHeight, Line, Look, MetricFormat, Scale};
+
+pub(in crate::frontend) fn format_release_note(report: &MemoryReleaseReport) -> String {
+    match report.status {
+        MemoryReleaseStatus::Completed => {
+            match (report.reduced_bytes, report.standby_reduced_bytes) {
+                (Some(used), Some(standby))
+                    if report.mode == MemoryReleaseMode::Deep && standby > 0 =>
+                {
+                    tr!(
+                        "performance.memory.release.doneDeep",
+                        used = theme::bytes(used as f64, false),
+                        standby = theme::bytes(standby as f64, false)
+                    )
+                }
+                (Some(used), _) if used > 0 => tr!(
+                    "performance.memory.release.done",
+                    used = theme::bytes(used as f64, false)
+                ),
+                _ => label("performance.memory.release.noChange"),
+            }
+        }
+        MemoryReleaseStatus::Busy => label("performance.memory.release.busy"),
+        MemoryReleaseStatus::ElevationRequired => {
+            label("performance.memory.release.elevationRequired")
+        }
+        MemoryReleaseStatus::Unsupported => label("performance.memory.release.unsupported"),
+        MemoryReleaseStatus::Failed => label("performance.memory.release.failed"),
+    }
+}
 
 /// Memory parts that do not overlap; standby and the rest are unknown without the page lists.
 fn memory_composition(
@@ -24,6 +55,50 @@ fn memory_composition(
 }
 
 impl Desktop {
+    pub(in crate::frontend) fn release_memory(
+        &mut self,
+        mode: MemoryReleaseMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.perf.memory_releasing || self.options.fixture.is_some() {
+            return;
+        }
+        self.perf.memory_releasing = true;
+        self.refresh_tray(cx);
+        self.request(
+            crate::app_command::AppCommand::ReleaseMemory { mode },
+            None,
+            crate::app_command::RequestMeta::default(),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub(in crate::frontend) fn notify_memory_release(&mut self, report: &MemoryReleaseReport) {
+        let kind = match report.status {
+            MemoryReleaseStatus::Completed => dialogs::ToastKind::Success,
+            MemoryReleaseStatus::Busy | MemoryReleaseStatus::ElevationRequired => {
+                dialogs::ToastKind::Info
+            }
+            MemoryReleaseStatus::Unsupported | MemoryReleaseStatus::Failed => {
+                dialogs::ToastKind::Error
+            }
+        };
+        self.notify_toast(kind, format_release_note(report));
+    }
+
+    pub(in crate::frontend) fn memory_release_status(&self) -> (bool, Option<String>) {
+        (
+            self.perf.memory_releasing,
+            self.perf
+                .memory_release_report
+                .as_ref()
+                .map(format_release_note),
+        )
+    }
+
     pub(super) fn memory_view(
         &self,
         window: &mut Window,
@@ -278,8 +353,63 @@ impl Desktop {
                 plain(units.figure(reserved, MEGA, 0)),
             ));
         }
+        let release_controls = {
+            let releasing = self.perf.memory_releasing;
+            let std_btn = self
+                .btn_small(
+                    "memory-release-standard",
+                    if releasing {
+                        label("performance.memory.release.running")
+                    } else {
+                        label("performance.memory.release.standard")
+                    },
+                    Some("MemoryIcon"),
+                    widgets::Tone::Plain,
+                )
+                .inert(releasing)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.release_memory(MemoryReleaseMode::Standard, window, cx);
+                }));
+            let deep_btn = self
+                .btn_small(
+                    "memory-release-deep",
+                    label("performance.memory.release.deep"),
+                    Some("SparkleIcon"),
+                    widgets::Tone::Plain,
+                )
+                .inert(releasing)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.release_memory(MemoryReleaseMode::Deep, window, cx);
+                }));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(std_btn)
+                .child(deep_btn)
+                .when_some(
+                    self.perf
+                        .memory_release_report
+                        .as_ref()
+                        .filter(|_| !releasing),
+                    |d, report| {
+                        d.child(
+                            div()
+                                .ml(px(4.))
+                                .text_size(theme::font(12.))
+                                .text_color(p.muted)
+                                .child(format_release_note(report)),
+                        )
+                    },
+                )
+                .into_any_element()
+        };
         vec![
-            self.perf_head(label("common.resource.memory"), Some(model), None),
+            self.perf_head(
+                label("common.resource.memory"),
+                Some(model),
+                Some(release_controls),
+            ),
             self.chart_view(
                 "memory-usage",
                 &[Line::new("system.memUsed", p.memory)],
