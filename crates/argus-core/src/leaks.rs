@@ -825,6 +825,7 @@ mod tests {
             sessions: Vec::new(),
             process_network: false,
             external: Vec::new(),
+            windows: Vec::new(),
         };
         assert!(to_value(&snapshot).unwrap().get("leaks").is_none());
         snapshot.leaks = tracker.findings().to_vec();
