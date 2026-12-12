@@ -491,6 +491,7 @@ impl Flyout {
                 != readings.detail.as_ref().map(|d| &d.reading)
         {
             self.detail_menu = None;
+            self.panel_scroll = ScrollHandle::new();
         }
         if self.kind != kind {
             self.cut_scroll = ScrollHandle::new();
@@ -1471,7 +1472,7 @@ impl Render for Flyout {
             Kind::Panel => self.panel(p, cx),
             Kind::Monitor => self.monitor_panel(p, window, cx),
             Kind::Cut => self.cut_card(p, window),
-            Kind::Detail => self.detail_card(p, cx),
+            Kind::Detail => self.detail_card(p, window, cx),
             Kind::Adjust => self.adjust_strip(p, cx),
         };
         let content = match self.refilled() {
@@ -2148,7 +2149,9 @@ impl Desktop {
             .map(|detail| detail.reading.clone());
         let readings = match kind {
             Kind::Cut => self.cut_readings(),
-            Kind::Detail => match reading.and_then(|reading| self.reading_detail(&reading)) {
+            Kind::Detail => match reading
+                .and_then(|reading| self.reading_detail(&reading, flyout.anchor.aside.is_none()))
+            {
                 Some(detail) => {
                     let (memory_releasing, memory_release_note) = self.memory_release_status();
                     Readings {
@@ -2277,16 +2280,18 @@ impl Desktop {
             crate::shell::TaskbarTarget::More => Some(self.cut_readings())
                 .filter(|readings| !readings.cut.is_empty())
                 .map(|readings| (Kind::Cut, readings)),
-            crate::shell::TaskbarTarget::Reading(key) => self.reading_detail(&key).map(|detail| {
-                let (memory_releasing, memory_release_note) = self.memory_release_status();
-                let readings = Readings {
-                    detail: Some(detail),
-                    memory_releasing,
-                    memory_release_note,
-                    ..Readings::default()
-                };
-                (Kind::Detail, readings)
-            }),
+            crate::shell::TaskbarTarget::Reading(key) => self
+                .reading_detail(&key, anchor.aside.is_none())
+                .map(|detail| {
+                    let (memory_releasing, memory_release_note) = self.memory_release_status();
+                    let readings = Readings {
+                        detail: Some(detail),
+                        memory_releasing,
+                        memory_release_note,
+                        ..Readings::default()
+                    };
+                    (Kind::Detail, readings)
+                }),
         };
         let shown = self.tray.open.clone().and_then(|open| {
             let flyout = open.flyout.read(cx);

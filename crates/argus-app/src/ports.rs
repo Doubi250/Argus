@@ -154,6 +154,23 @@ pub trait PrivilegeRouter: Send + Sync {
     fn find_handle_lockers(&self, paths: Vec<String>) -> HandleReport;
 }
 
+/// Keep the transport's timeout classification separate from its diagnostic
+/// message. A server error can itself contain the word "timeout".
+#[derive(Debug)]
+pub struct PluginHttpFailure {
+    pub message: String,
+    pub timed_out: bool,
+}
+
+impl From<String> for PluginHttpFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            timed_out: false,
+        }
+    }
+}
+
 /// Port for external plugin providers that fetch JSON over HTTP(S).
 pub trait PluginHttpClient: Send + Sync + 'static {
     fn get_text(
@@ -162,4 +179,15 @@ pub trait PluginHttpClient: Send + Sync + 'static {
         headers: &[(String, String)],
         timeout: std::time::Duration,
     ) -> Result<String, String>;
+
+    /// Clients that can tell a timeout from other failures override this
+    /// method. Older clients still report an unavailable reading.
+    fn get_text_classified(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        timeout: std::time::Duration,
+    ) -> Result<String, PluginHttpFailure> {
+        self.get_text(url, headers, timeout).map_err(Into::into)
+    }
 }

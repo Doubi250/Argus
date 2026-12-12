@@ -307,6 +307,11 @@
   },
   "plugins": {
     "magpie": {
+      "quotaSummary": {
+        "capacityShare": "Por capacidad",
+        "accountShares": "Cuotas equivalentes",
+        "coverage": "Con datos: {valid}/{selected}"
+      },
       "todayName": "Uso de Magpie hoy",
       "concurrencyShort": "Cola",
       "concurrencyName": "Concurrencia de Magpie",
@@ -337,6 +342,10 @@
         "tokensPair": "{input} / {output}",
         "routeState": "Route Status",
         "routeStateIdle": "Idle",
+        "routeStateUnknown": "Estado desconocido",
+        "routeStateTimeout": "Tiempo agotado",
+        "routeStateUnavailable": "No disponible",
+        "routeStateDisabled": "Desactivado",
         "routeStateActive": "{count} active",
         "routeStateWaiting": "{active} active, {waiting} waiting",
         "routeStateRerouted": "Succeeded after retry",

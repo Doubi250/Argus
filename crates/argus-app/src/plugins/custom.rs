@@ -298,6 +298,7 @@ pub fn parse_custom_output(
             details: raw_item.details,
             history_value,
             history,
+            magpie_quota: None,
         });
     }
     Ok(items)

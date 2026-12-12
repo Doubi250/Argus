@@ -12,7 +12,7 @@ use crate::settings::{
 use argus_view_logic::units::ByteUnit;
 use argus_view_logic::value_format::PRESETS;
 use desk::{Curve, Drawn};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod desk;
 
@@ -886,6 +886,26 @@ impl Desktop {
         }
     }
 
+    fn visible_taskbar_readings(&self) -> impl Iterator<Item = &Reading> {
+        let settings = &self.held.settings;
+        magpie::readings(
+            &settings.taskbar_monitor.metrics,
+            settings.plugins.magpie.show_today_usage,
+        )
+    }
+
+    fn apply_magpie_label(&self, names: &mut BTreeMap<String, String>) {
+        let settings = &self.held.settings;
+        let items = self
+            .snapshot
+            .as_deref()
+            .filter(|_| magpie::route_enabled(&settings.plugins))
+            .map_or(&[][..], |s| s.external.as_slice());
+        // Keep the same title and room when the source was disabled but
+        // the pair of saved readings is still selected.
+        magpie::label(&settings.taskbar_monitor.metrics, items, names);
+    }
+
     fn refresh_taskbar_monitor(&mut self) {
         let taskbar = &self.held.settings.taskbar_monitor;
         if !taskbar.enabled {
@@ -893,14 +913,18 @@ impl Desktop {
             self.monitors.recent = Recent::default();
             return;
         }
-        let (metrics, curves, format, names, swapped) = (
-            taskbar.metrics.clone(),
+        let (metrics, curves, format, mut names, swapped) = (
+            self.visible_taskbar_readings().cloned().collect::<Vec<_>>(),
             taskbar.style == TaskbarStyle::Curves,
             taskbar.format,
             taskbar.names.clone(),
             taskbar.swapped.clone(),
         );
+        self.apply_magpie_label(&mut names);
         let mut shown = self.monitor_gauges(&metrics);
+        if let Some(snapshot) = self.snapshot.as_deref() {
+            magpie_quota::combine(&mut shown, &metrics, &snapshot.external);
+        }
         write_values(
             &mut shown,
             &format,
@@ -1216,7 +1240,13 @@ impl Desktop {
     /// shows them, in its format and units.
     fn preview_readings(&self) -> (Vec<Reading>, u64) {
         let monitor = &self.held.settings.taskbar_monitor;
-        let mut shown = monitor.metrics.iter().take(2).cloned().collect::<Vec<_>>();
+        let mut shown = self
+            .visible_taskbar_readings()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut names = monitor.names.clone();
+        self.apply_magpie_label(&mut names);
         if shown.is_empty() {
             shown = vec![Reading::parse("cpu"), Reading::parse("memory")]
                 .into_iter()
@@ -1228,7 +1258,7 @@ impl Desktop {
                 .iter()
                 .map(|reading| {
                     let text = reading.text();
-                    let name = monitor.names.get(&text).cloned();
+                    let name = names.get(&text).cloned();
                     let upside = monitor.swapped.contains(&text);
                     (text, name, upside)
                 })
@@ -1246,14 +1276,19 @@ impl Desktop {
     /// written as the latest sample alone.
     fn preview_groups(&self, readings: &[Reading]) -> Vec<crate::shell::TaskbarGroup> {
         let monitor = &self.held.settings.taskbar_monitor;
+        let mut names = monitor.names.clone();
+        self.apply_magpie_label(&mut names);
         let format = preview_format(&monitor.format);
         let mut shown = self.preview_gauges(readings);
+        if let Some(snapshot) = self.snapshot.as_deref() {
+            magpie_quota::combine(&mut shown, &monitor.metrics, &snapshot.external);
+        }
         write_values(&mut shown, &format, &mut Recent::default(), None);
         with_swapped(
             with_names(
                 taskbar_groups(&shown, Some(&self.charts.timeline)),
                 &shown,
-                &monitor.names,
+                &names,
             ),
             &shown,
             &monitor.swapped,
@@ -1444,6 +1479,7 @@ impl Desktop {
             Some(name) => names.insert(key.to_owned(), name),
             None => names.remove(key),
         };
+        self.apply_magpie_label(&mut names);
         let swapped = monitor.swapped.clone();
         let family = monitor.font.clone();
         let mut shown = self.preview_gauges(&metrics);

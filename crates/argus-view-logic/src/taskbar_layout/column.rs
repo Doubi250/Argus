@@ -190,6 +190,7 @@ struct Sizes {
 /// arrow) or a name's, how it shows, and whether a dot in its device's
 /// colour comes first (capsules).
 struct Name<'t> {
+    cell: &'t Cell,
     text: &'t str,
     value: bool,
     paint: Paint,
@@ -362,7 +363,14 @@ impl<F: Fonts> Column<'_, F> {
     ) -> (i32, i32, i32) {
         let (dot, dot_gap, unit_gap) = self.name_gaps(name);
         let unit_size = (sizes.unit * size + sizes.name / 2) / sizes.name.max(1);
-        let text = self.fonts.width(name.text, size, name.value);
+        // Use the same reservation as horizontal bars. Otherwise a
+        // changing badge can move the unit to a new line and the next
+        // reading (and its hit target) down the column.
+        let text = if name.value {
+            self.fonts.width(name.text, size, true)
+        } else {
+            name.cell.name_width(self.fonts, name.text, size)
+        };
         let unit = unit.map_or(0, |(now, widest)| {
             self.fonts
                 .width(now, unit_size, true)
@@ -526,6 +534,7 @@ impl<F: Fonts> Column<'_, F> {
                 self.y += self.px(3.);
             }
             let name = Name {
+                cell,
                 text: &cell.label,
                 value: true,
                 paint: Paint::Tone(group.tone),
@@ -595,6 +604,7 @@ impl<F: Fonts> Column<'_, F> {
                         tone => (Paint::Tone(tone), Shade::Full),
                     };
                     let name = Name {
+                        cell,
                         text: cell.tag_after(before),
                         value: false,
                         paint,
@@ -642,6 +652,7 @@ impl<F: Fonts> Column<'_, F> {
                 [cell] => {
                     // In its device's colour even when the value is amber.
                     let name = Name {
+                        cell,
                         text: cell.tag(),
                         value: false,
                         paint: Paint::Tone(group.tone),
@@ -687,6 +698,7 @@ impl<F: Fonts> Column<'_, F> {
             match group.cells.as_slice() {
                 [cell] => {
                     let name = Name {
+                        cell,
                         text: cell.tag(),
                         value: false,
                         paint: Paint::Ink,
@@ -743,6 +755,7 @@ impl<F: Fonts> Column<'_, F> {
             let dot = match group.cells.as_slice() {
                 [cell] => {
                     let name = Name {
+                        cell,
                         text: cell.tag(),
                         value: false,
                         paint: Paint::Ink,

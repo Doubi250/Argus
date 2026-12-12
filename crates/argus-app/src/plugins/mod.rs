@@ -163,6 +163,7 @@ fn worker_loop(
     let mut next_due: HashMap<String, Instant> = HashMap::new();
     let mut cached: HashMap<String, CachedProviderResult> = HashMap::new();
     let mut history_ring: HashMap<String, VecDeque<f32>> = HashMap::new();
+    let mut weekly = magpie::quotas::Week::default();
     let mut immediate = settings.enabled;
 
     loop {
@@ -206,7 +207,8 @@ fn worker_loop(
             let key = "builtin:magpie";
             let due = next_due.get(key).is_none_or(|t| now >= *t);
             if due {
-                let (items, error) = magpie::poll_magpie(&settings.magpie, http.as_ref());
+                let (mut items, error) = magpie::poll_magpie(&settings.magpie, http.as_ref());
+                weekly.update(&mut items, epoch_ms() / 1000);
                 cached.insert(key.to_owned(), CachedProviderResult { items, error });
                 next_due.insert(
                     key.to_owned(),
@@ -333,6 +335,9 @@ fn worker_loop(
             });
         match rx.recv_timeout(wait) {
             Ok(Control::Update(next)) => {
+                if next.magpie != settings.magpie || !next.enabled {
+                    weekly = magpie::quotas::Week::default();
+                }
                 settings = next;
                 next_due.clear();
                 immediate = true;

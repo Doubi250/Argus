@@ -17,6 +17,9 @@ use crate::units::{ByteUnit, ByteUnitExt, GIGA};
 use crate::value_format;
 pub use crate::value_format::{Figure, Recent, Unit};
 
+pub mod magpie;
+pub mod magpie_quota;
+
 /// How far inside the work area's top-right corner it first opens, and
 /// what a strip leaves free at either side of its display.
 pub const MARGIN: f32 = 24.;
@@ -3011,6 +3014,102 @@ mod tests {
     }
 
     #[test]
+    fn legacy_magpie_choices_project_one_taskbar_cell_with_todays_value_and_key() {
+        use argus_core::plugins::ExternalItem;
+
+        let selected = [
+            Reading::parse("external@magpie:route").unwrap(),
+            Reading::parse("external@magpie:today").unwrap(),
+        ];
+        let visible = magpie::readings(&selected, true)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut snap = snapshot();
+        snap.external = vec![
+            ExternalItem {
+                id: "magpie:route".into(),
+                value: "1".into(),
+                details: vec![("xingchiapi".into(), "1".into())],
+                ..Default::default()
+            },
+            ExternalItem {
+                id: "magpie:today".into(),
+                value: "1.6M".into(),
+                ..Default::default()
+            },
+        ];
+        let mut names = BTreeMap::new();
+        magpie::label(&selected, &snap.external, &mut names);
+        let shown = gauges(Some(&snap), &visible, false);
+        let groups = with_names(taskbar_groups(&shown, None), &shown, &names);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].cells.len(), 1);
+        let cell = &groups[0].cells[0];
+        assert_eq!(cell.label, "Magpie·1");
+        assert_eq!(cell.value, "1.6M");
+        assert_eq!(cell.key, "external@magpie:today");
+        let route = magpie::hover_routes("magpie:today", &selected, &snap.external).unwrap();
+        assert_eq!(route.details[0].0, "xingchiapi");
+    }
+
+    #[test]
+    fn route_badge_and_period_totals_keep_distinct_hover_targets() {
+        use argus_core::plugins::{ExternalItem, MagpieQuota, QuotaPeriod};
+
+        let selected = [
+            "magpie:route",
+            "magpie:quota:codex:a",
+            "magpie:today",
+            "magpie:quota:codex:b",
+        ]
+        .map(|id| Reading::parse(&format!("external@{id}")).unwrap());
+        let mut snap = snapshot();
+        snap.external = selected
+            .iter()
+            .map(|reading| {
+                let id = reading.device.clone().unwrap();
+                let magpie_quota = id.starts_with("magpie:quota:").then(|| {
+                    Box::new(MagpieQuota {
+                        provider: "Codex".into(),
+                        seven_days: Some(QuotaPeriod {
+                            used_percent: 50.,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    })
+                });
+                ExternalItem {
+                    id,
+                    magpie_quota,
+                    value: "1".into(),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let visible = magpie::readings(&selected, true)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut names = BTreeMap::new();
+        magpie::label(&selected, &snap.external, &mut names);
+        let mut shown = gauges(Some(&snap), &visible, false);
+        magpie_quota::combine(&mut shown, &visible, &snap.external);
+        let groups = with_names(taskbar_groups(&shown, None), &shown, &names);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].cells[0].label, "Magpie·1");
+        assert_eq!(groups[1].cells[1].value, "1/2");
+        let quota_id = selected[1].device.as_deref().unwrap();
+        assert!(magpie::hover_routes(quota_id, &selected, &snap.external).is_none());
+        assert!(magpie_quota::card("magpie:today", &selected, &snap.external).is_none());
+        assert_eq!(
+            magpie_quota::card(quota_id, &selected, &snap.external)
+                .unwrap()
+                .accounts
+                .len(),
+            2
+        );
+    }
+
+    #[test]
     fn external_gauges_project_online_offline_and_arrange() {
         use argus_core::plugins::{ExternalItem, ExternalLevel, ExternalTone};
 
@@ -3030,6 +3129,7 @@ mod tests {
                 details: vec![],
                 history_value: Some(0.45),
                 history: vec![0.1, 0.45],
+                magpie_quota: None,
             },
             ExternalItem {
                 id: "weather:temp".into(),
@@ -3045,6 +3145,7 @@ mod tests {
                 details: vec![],
                 history_value: None,
                 history: vec![],
+                magpie_quota: None,
             },
         ];
 

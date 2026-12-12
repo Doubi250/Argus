@@ -13,9 +13,13 @@ use serde::Deserialize;
 
 use crate::ports::PluginHttpClient;
 
+mod routes;
+
 const TIMEOUT: Duration = Duration::from_secs(4);
 const PROVIDER_ID: &str = "magpie";
 const PROVIDER_NAME: &str = "Magpie";
+
+pub(super) mod quotas;
 
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -94,11 +98,28 @@ struct UsageBucket {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct ConcurrencyResponse {
-    #[serde(default, deserialize_with = "null_as_default")]
-    active: Vec<serde_json::Value>,
+    // An explicitly empty array is an observation. Missing/null is not.
+    active: Option<Vec<serde_json::Value>>,
     requests: Option<u64>,
     tools: Option<u64>,
     waiting: Option<u64>,
+    error: Option<serde_json::Value>,
+    ok: Option<bool>,
+    success: Option<bool>,
+}
+
+fn concurrency_sample(body: &str) -> Result<ConcurrencyResponse, String> {
+    let sample: ConcurrencyResponse = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let error = sample.error.as_ref().is_some_and(|e| match e {
+        serde_json::Value::Bool(flag) => *flag,
+        serde_json::Value::String(message) => !message.trim().is_empty(),
+        serde_json::Value::Number(code) => code.as_u64() != Some(0),
+        _ => true,
+    });
+    if error || sample.ok == Some(false) || sample.success == Some(false) {
+        return Err("Magpie concurrency endpoint reported an error".into());
+    }
+    Ok(sample)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -169,12 +190,16 @@ pub fn poll_magpie(
     let mut items = Vec::new();
     let mut errors = Vec::new();
 
-    let concurrency_body = if config.show_route || config.show_concurrency {
+    let mut timed_out = false;
+    let concurrency = if config.show_route || config.show_concurrency {
         let url = format!("{base}/v1/magpie/concurrency");
-        match http.get_text(&url, &[], TIMEOUT) {
-            Ok(body) => Some(body),
+        match http.get_text_classified(&url, &[], TIMEOUT) {
+            Ok(body) => concurrency_sample(&body)
+                .map_err(|error| errors.push(error))
+                .ok(),
             Err(err) => {
-                errors.push(err);
+                timed_out = err.timed_out;
+                errors.push(err.message);
                 None
             }
         }
@@ -184,13 +209,19 @@ pub fn poll_magpie(
 
     if config.show_route {
         let url = format!("{base}/v1/magpie/trace");
-        match http.get_text(&url, &[], TIMEOUT) {
-            Ok(body) => match parse_route(&body, concurrency_body.as_deref()) {
-                Ok(item) => items.push(item),
-                Err(err) => errors.push(err),
-            },
-            Err(err) => errors.push(err),
-        }
+        // Historical traces and live concurrency can fail independently.
+        let trace = http
+            .get_text(&url, &[], TIMEOUT)
+            .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()))
+            .map_err(|error| errors.push(error))
+            .ok();
+        let live = concurrency.as_ref().map_or_else(
+            || routes::Live::unavailable(timed_out),
+            routes::Live::from_sample,
+        );
+        // Keep the status row even if both endpoints fail. Never reuse a
+        // previous count or infer activity from a historical trace.
+        items.push(route_item(trace.unwrap_or_default(), live));
     }
 
     if config.show_today_usage {
@@ -205,9 +236,9 @@ pub fn poll_magpie(
     }
 
     if config.show_concurrency
-        && let Some(body) = concurrency_body.as_deref()
+        && let Some(sample) = concurrency.as_ref()
     {
-        match parse_concurrency(body) {
+        match concurrency_item(sample) {
             Ok(item) => items.push(item),
             Err(err) => errors.push(err),
         }
@@ -250,152 +281,33 @@ fn route_provider_name(route: &TraceRoute) -> String {
     String::new()
 }
 
-fn active_target_label(active: &[serde_json::Value]) -> String {
-    let Some(first) = active.first() else {
-        return String::new();
-    };
-    for field in ["provider", "group", "model"] {
-        if let Some(raw) = first.get(field).and_then(|v| v.as_str()) {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty() {
-                let short = if field == "model" {
-                    trimmed.rsplit('/').next().unwrap_or(trimmed)
-                } else {
-                    trimmed
-                };
-                return clipped_label(short, 12);
-            }
-        }
-    }
-    String::new()
-}
-
 pub fn parse_route(
     trace_json: &str,
     concurrency_json: Option<&str>,
 ) -> Result<ExternalItem, String> {
-    let trace: TraceResponse = serde_json::from_str(trace_json).map_err(|e| e.to_string())?;
-    let concurrency = concurrency_json
-        .and_then(|raw| serde_json::from_str::<ConcurrencyResponse>(raw).ok())
-        .unwrap_or_default();
+    let trace = serde_json::from_str(trace_json).map_err(|e| e.to_string())?;
+    let live = match concurrency_json.map(concurrency_sample) {
+        Some(Ok(sample)) => routes::Live::from_sample(&sample),
+        Some(Err(_)) => routes::Live::unavailable(false),
+        None => routes::Live::default(),
+    };
+    Ok(route_item(trace, live))
+}
 
-    let active_requests = concurrency
-        .requests
-        .unwrap_or(concurrency.active.len() as u64);
-    let waiting = concurrency.waiting.unwrap_or(0);
-    let in_flight = trace.routes.iter().rev().find(|route| !route.done);
-    let latest = in_flight.or_else(|| trace.routes.last());
-
-    let route_failed = latest.is_some_and(|route| {
-        route.done
-            && (route.status >= 400
-                || (route.status == 0
-                    && route
-                        .tries
-                        .last()
-                        .and_then(|attempt| attempt.fail.as_deref())
-                        .is_some_and(|fail| !fail.trim().is_empty())))
-    });
-    let route_rerouted = latest.is_some_and(|route| route.tries.len() > 1 && !route_failed);
-
-    let (value, level, state_text) = if active_requests > 0 || waiting > 0 || in_flight.is_some() {
-        let count = active_requests.max(u64::from(in_flight.is_some()));
-        let active_name = active_target_label(&concurrency.active);
-        let fallback_name = latest
-            .map(route_provider_name)
-            .filter(|name| !name.is_empty())
-            .map(|name| clipped_label(&name, 10))
-            .unwrap_or_default();
-        let target = if !active_name.is_empty() {
-            active_name
-        } else {
-            fallback_name
-        };
-        let value = if waiting > 0 {
-            if target.is_empty() {
-                format!("{count}+{waiting}")
-            } else {
-                format!("{count}+{waiting}→{target}")
-            }
-        } else if target.is_empty() {
-            tr!("plugins.magpie.routeActiveCount", count = count)
-        } else {
-            format!("{count}→{target}")
-        };
-        let level = if waiting > 0 {
-            ExternalLevel::High
-        } else {
-            ExternalLevel::Normal
-        };
-        let state_text = if waiting > 0 {
-            tr!(
-                "plugins.magpie.detail.routeStateWaiting",
-                active = count,
-                waiting = waiting
-            )
-        } else {
-            tr!("plugins.magpie.detail.routeStateActive", count = count)
-        };
-        (value, level, state_text)
-    } else if let Some(route) = latest {
-        let target = clipped_label(&route_provider_name(route), 12);
-        let target_prefix = if target.is_empty() {
-            PROVIDER_NAME.to_owned()
-        } else {
-            target
-        };
-        if route_failed {
-            let value = if route.status > 0 {
-                format!("{target_prefix} !{}", route.status)
-            } else {
-                format!("{target_prefix} ERR")
-            };
-            let level = if route.status >= 500 || route.status == 0 {
-                ExternalLevel::Critical
-            } else {
-                ExternalLevel::High
-            };
-            let state_text = if route.status > 0 {
-                tr!(
-                    "plugins.magpie.detail.routeStateError",
-                    status = route.status
-                )
-            } else {
-                "ERR".to_owned()
-            };
-            (value, level, state_text)
-        } else if route_rerouted {
-            let value = if route.ms > 0 {
-                format!("{target_prefix} ↻{}ms", route.ms)
-            } else {
-                format!("{target_prefix} ↻")
-            };
-            (
-                value,
-                ExternalLevel::High,
-                tr!("plugins.magpie.detail.routeStateRerouted"),
-            )
-        } else {
-            let value = if route.ms > 0 {
-                format!("{target_prefix} {}ms", route.ms)
-            } else {
-                target_prefix
-            };
-            (
-                value,
-                ExternalLevel::Normal,
-                tr!("plugins.magpie.detail.routeStateIdle"),
-            )
+fn route_item(trace: TraceResponse, live: routes::Live) -> ExternalItem {
+    let latest = trace.routes.iter().rev().find(|route| route.done);
+    let level = match latest {
+        _ if live.waiting > 0 => ExternalLevel::High,
+        _ if live.count.is_some_and(|n| n > 0) => ExternalLevel::Normal,
+        Some(route) if routes::failed(route) && (route.status == 0 || route.status >= 500) => {
+            ExternalLevel::Critical
         }
-    } else {
-        (
-            tr!("plugins.magpie.routeIdle"),
-            ExternalLevel::Normal,
-            tr!("plugins.magpie.detail.routeStateIdle"),
-        )
+        Some(route) if routes::failed(route) || route.tries.len() > 1 => ExternalLevel::High,
+        _ => ExternalLevel::Normal,
     };
 
-    let mut details = vec![(tr!("plugins.magpie.detail.routeState"), state_text)];
+    let mut details = live.details();
+    routes::append_recent(&mut details, &trace.routes);
     if let Some(route) = latest {
         let prov = route_provider_name(route);
         let model = route.model.trim();
@@ -466,42 +378,24 @@ pub fn parse_route(
         ));
     }
 
-    let tooltip = latest
-        .map(|route| {
-            let prov = route_provider_name(route);
-            let model = route.model.trim();
-            match (prov.is_empty(), model.is_empty()) {
-                (false, false) => format!("{PROVIDER_NAME} · {prov} · {model}"),
-                (false, true) => format!("{PROVIDER_NAME} · {prov}"),
-                (true, false) => format!("{PROVIDER_NAME} · {model}"),
-                (true, true) => tr!("plugins.magpie.routeIdle"),
-            }
-        })
-        .or_else(|| Some(tr!("plugins.magpie.routeIdle")));
-
-    let history_value = Some(if active_requests > 0 {
-        (active_requests as f32 / 4.0).clamp(0.2, 1.0)
-    } else if let Some(route) = latest {
-        (route.ms as f32 / 3000.0).clamp(0.05, 1.0)
-    } else {
-        0.0
-    });
-
-    Ok(ExternalItem {
+    let history_value = live.count.map(|n| (n as f32 / 4.0).min(1.));
+    let tooltip = details.first().map(|(_, state)| state.clone());
+    ExternalItem {
         id: "magpie:route".into(),
         provider: PROVIDER_ID.into(),
         provider_name: PROVIDER_NAME.into(),
         label: tr!("plugins.magpie.routeShort"),
         name: tr!("plugins.magpie.routeName"),
-        value,
-        widest: "SiliconFlow 999ms".into(),
+        value: live.count.map(|n| n.to_string()).unwrap_or_default(),
+        widest: "88".into(),
         tone: ExternalTone::Plugin,
         level,
         tooltip,
         details,
         history_value,
         history: Vec::new(),
-    })
+        magpie_quota: None,
+    }
 }
 
 pub fn format_compact_tokens(tokens: u64) -> String {
@@ -617,12 +511,20 @@ pub fn parse_today_usage(json: &str, show_cost: bool) -> Result<ExternalItem, St
         details,
         history_value: None,
         history: Vec::new(),
+        magpie_quota: None,
     })
 }
 
 pub fn parse_concurrency(json: &str) -> Result<ExternalItem, String> {
-    let parsed: ConcurrencyResponse = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    let requests = parsed.requests.unwrap_or(parsed.active.len() as u64);
+    concurrency_item(&concurrency_sample(json)?)
+}
+
+fn concurrency_item(parsed: &ConcurrencyResponse) -> Result<ExternalItem, String> {
+    let requests = match (parsed.requests, parsed.active.as_ref()) {
+        (Some(count), _) => count,
+        (None, Some(active)) => active.len() as u64,
+        (None, None) => return Err("Magpie concurrency sample has no request count or list".into()),
+    };
     let tools = parsed.tools.unwrap_or(0);
     let waiting = parsed.waiting.unwrap_or(0);
     let value = if waiting > 0 {
@@ -656,6 +558,7 @@ pub fn parse_concurrency(json: &str) -> Result<ExternalItem, String> {
         ],
         history_value: None,
         history: Vec::new(),
+        magpie_quota: None,
     })
 }
 
@@ -795,7 +698,7 @@ fn window_used_percent(window: &QuotaWindow) -> Option<f64> {
         .map(|rem| (100.0 - rem).clamp(0.0, 100.0))
 }
 
-fn format_reset_hint(value: &serde_json::Value) -> Option<String> {
+fn reset_time(value: &serde_json::Value) -> Option<i64> {
     let target_unix_secs: i64 = match value {
         serde_json::Value::String(s) => {
             time::OffsetDateTime::parse(s.trim(), &time::format_description::well_known::Rfc3339)
@@ -812,11 +715,16 @@ fn format_reset_hint(value: &serde_json::Value) -> Option<String> {
         }
         _ => return None,
     };
+    Some(target_unix_secs)
+}
+
+fn format_reset_hint(value: &serde_json::Value) -> Option<String> {
+    let target_unix_secs = reset_time(value)?;
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    let delta = target_unix_secs - now_secs;
+    let delta = target_unix_secs.saturating_sub(now_secs);
     if delta <= 0 {
         return None;
     }
@@ -865,6 +773,7 @@ pub fn parse_quotas(
         return Err(err);
     }
 
+    let now = super::epoch_ms() / 1000;
     let mut provider_counts: HashMap<String, usize> = HashMap::new();
     let mut base_key_counts: HashMap<String, usize> = HashMap::new();
     for entry in &entries {
@@ -877,7 +786,7 @@ pub fn parse_quotas(
             .iter()
             .any(|w| window_used_percent(w).is_some())
             || entry_balance_full(entry).is_some();
-        if usable {
+        if usable || entry.error.as_deref().is_some_and(|e| !e.trim().is_empty()) {
             *provider_counts
                 .entry(provider_raw.to_ascii_lowercase())
                 .or_insert(0) += 1;
@@ -1108,6 +1017,7 @@ pub fn parse_quotas(
             tooltip_parts.push(err.to_owned());
         }
 
+        let magpie_quota = quotas::account(&entry, show_remaining, now);
         items.push(ExternalItem {
             id: format!("magpie:quota:{account_key}"),
             provider: PROVIDER_ID.into(),
@@ -1122,6 +1032,7 @@ pub fn parse_quotas(
             details,
             history_value,
             history: Vec::new(),
+            magpie_quota,
         });
     }
 
@@ -1276,7 +1187,13 @@ mod tests {
             Some(r#"{"active":[],"requests":0,"waiting":0}"#),
         )
         .unwrap();
-        assert_eq!(ok_route.value, "Anthropic 255ms");
+        assert_eq!(ok_route.value, "0");
+        assert!(
+            ok_route
+                .details
+                .iter()
+                .any(|(_, text)| text.contains("255 ms"))
+        );
         assert_eq!(ok_route.level, ExternalLevel::Normal);
 
         let active_route = parse_route(
@@ -1284,7 +1201,8 @@ mod tests {
             Some(r#"{"active":[{"provider":"codex"}],"requests":2,"waiting":0}"#),
         )
         .unwrap();
-        assert_eq!(active_route.value, "2→codex");
+        assert_eq!(active_route.value, "1");
+        assert!(active_route.details.iter().any(|(key, _)| key == "codex"));
         assert_eq!(active_route.level, ExternalLevel::Normal);
 
         let waiting_route = parse_route(
@@ -1292,7 +1210,7 @@ mod tests {
             Some(r#"{"active":[{"provider":"codex"}],"requests":2,"waiting":1}"#),
         )
         .unwrap();
-        assert_eq!(waiting_route.value, "2+1→codex");
+        assert_eq!(waiting_route.value, "1");
         assert_eq!(waiting_route.level, ExternalLevel::High);
 
         let rerouted_payload = r#"{
@@ -1312,7 +1230,13 @@ mod tests {
             }]
         }"#;
         let rerouted = parse_route(rerouted_payload, None).unwrap();
-        assert_eq!(rerouted.value, "Backup ↻390ms");
+        assert!(rerouted.value.is_empty());
+        assert!(
+            rerouted
+                .details
+                .iter()
+                .any(|(_, text)| text.contains("primary(429)"))
+        );
         assert_eq!(rerouted.level, ExternalLevel::High);
 
         let error_payload = r#"{
@@ -1328,8 +1252,200 @@ mod tests {
             }]
         }"#;
         let errored = parse_route(error_payload, None).unwrap();
-        assert_eq!(errored.value, "OpenAI !500");
+        assert!(errored.value.is_empty());
+        assert!(errored.details.iter().any(|(_, text)| text.contains("500")));
         assert_eq!(errored.level, ExternalLevel::Critical);
+    }
+
+    #[test]
+    fn route_badge_counts_only_distinct_live_targets_and_keeps_details() {
+        let history = r#"{"routes":[
+            {"provider":"past","done":true,"status":503},
+            {"provider":"delayed","done":false}
+        ]}"#;
+        let live = r#"{"requests":3,"waiting":1,"active":[
+            {"provider":"primary","model":"model-a"},
+            {"provider":" Primary ","model":"model-b"},
+            {"group":{"name":"backup"}},
+            {"provider":"queued","state":"waiting"},
+            {"provider":"offline","state":"stopped"},
+            {"provider":"bad","status":502},
+            {"provider":"cancelled","state":"cancelled"},
+            {"provider":"worker","type":"tool"},
+            {"provider":"old","done":true}
+        ]}"#;
+        let item = parse_route(history, Some(live)).unwrap();
+        assert_eq!(item.value, "2");
+        for name in ["primary", "backup", "queued", "offline", "bad"] {
+            assert_eq!(item.details.iter().filter(|(k, _)| k == name).count(), 1);
+        }
+        assert!(
+            item.details
+                .iter()
+                .any(|(k, v)| k == "primary" && v.contains('2'))
+        );
+        assert!(item.details.iter().any(|(_, v)| v.contains("503")));
+        assert!(
+            item.details
+                .iter()
+                .any(|(k, v)| k == "bad" && v.contains("502"))
+        );
+        assert!(
+            !item
+                .details
+                .iter()
+                .any(|(k, _)| k == "worker" || k == "old")
+        );
+        let idle = parse_route(
+            history,
+            Some(r#"{"requests":0,"waiting":2,"active":[{"provider":"stale"}]}"#),
+        )
+        .unwrap();
+        assert_eq!(idle.value, "0");
+        for unavailable in [
+            None,
+            Some("invalid"),
+            Some(r#"{"requests":4,"active":null}"#),
+        ] {
+            assert!(parse_route(history, unavailable).unwrap().value.is_empty());
+        }
+    }
+
+    #[test]
+    fn only_live_evidence_can_produce_idle_and_an_unknown_is_not_a_zero_sample() {
+        let history = r#"{"routes":[{"provider":"last","done":true,"status":200},{"provider":"outdated","done":false}]}"#;
+        for sample in [
+            r#"{"requests":0}"#,
+            r#"{"active":[]}"#,
+            r#"{"active":null,"requests":0,"waiting":2}"#,
+            r#"{"active":[{"state":"waiting","provider":"queued"}]}"#,
+        ] {
+            let route = parse_route(history, Some(sample)).unwrap();
+            assert_eq!(route.value, "0", "{sample}");
+            assert_eq!(route.history_value, Some(0.));
+            assert_eq!(
+                route.details[0].1,
+                tr!("plugins.magpie.detail.routeStateIdle")
+            );
+        }
+        for sample in [
+            None,
+            Some("{}"),
+            Some(r#"{"active":null}"#),
+            Some(r#"{"requests":3,"active":[]}"#),
+            Some(r#"{"active":[{}]}"#),
+            Some(r#"{"active":[{"provider":"known"},{}]}"#),
+        ] {
+            let route = parse_route(history, sample).unwrap();
+            assert!(route.value.is_empty(), "{sample:?}");
+            assert_eq!(route.history_value, None);
+            assert_eq!(
+                route.details[0].1,
+                tr!("plugins.magpie.detail.routeStateUnknown")
+            );
+        }
+        for sample in [
+            "{",
+            r#"{"error":"busy","requests":0,"active":[]}"#,
+            r#"{"ok":false,"active":[]}"#,
+            r#"{"success":false,"requests":0}"#,
+        ] {
+            let route = parse_route(history, Some(sample)).unwrap();
+            assert!(route.value.is_empty());
+            assert_eq!(
+                route.details[0].1,
+                tr!("plugins.magpie.detail.routeStateUnavailable")
+            );
+        }
+    }
+
+    #[test]
+    fn a_transport_timeout_is_distinct_from_a_failure_even_without_trace() {
+        use crate::ports::PluginHttpFailure;
+
+        struct NoRoute(bool);
+        impl PluginHttpClient for NoRoute {
+            fn get_text(
+                &self,
+                url: &str,
+                _: &[(String, String)],
+                _: Duration,
+            ) -> Result<String, String> {
+                if url.ends_with("/trace") {
+                    Err("no trace".into())
+                } else if url.contains("/usage/") {
+                    Ok(r#"{"series":[{"input":1600000}]}"#.into())
+                } else {
+                    Ok(r#"{"data":[]}"#.into())
+                }
+            }
+
+            fn get_text_classified(
+                &self,
+                url: &str,
+                _: &[(String, String)],
+                _: Duration,
+            ) -> Result<String, PluginHttpFailure> {
+                assert!(url.ends_with("/concurrency"));
+                Err(PluginHttpFailure {
+                    // Deliberately identical diagnostics. Only the
+                    // transport can tell whether it really timed out.
+                    message: "timeout or failure".into(),
+                    timed_out: self.0,
+                })
+            }
+        }
+        for (timeout, expected) in [
+            (true, tr!("plugins.magpie.detail.routeStateTimeout")),
+            (false, tr!("plugins.magpie.detail.routeStateUnavailable")),
+        ] {
+            let (items, error) = poll_magpie(&MagpiePluginConfig::default(), &NoRoute(timeout));
+            assert!(error.is_some());
+            let route = items.iter().find(|item| item.id == "magpie:route").unwrap();
+            assert_eq!(route.details[0].1, expected);
+            assert!(route.value.is_empty());
+            assert_eq!(route.history_value, None);
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item.id == "magpie:today" && item.value == "1.6M")
+            );
+        }
+    }
+
+    #[test]
+    fn failed_trace_keeps_live_route_and_todays_usage() {
+        struct OnlyLive;
+        impl PluginHttpClient for OnlyLive {
+            fn get_text(
+                &self,
+                url: &str,
+                _: &[(String, String)],
+                _: Duration,
+            ) -> Result<String, String> {
+                if url.ends_with("/trace") {
+                    Err("trace unavailable".into())
+                } else if url.ends_with("/concurrency") {
+                    Ok(r#"{"requests":2,"active":[{"provider":"one"},{"provider":"one"}]}"#.into())
+                } else if url.contains("/usage/") {
+                    Ok(r#"{"series":[{"input":1600000}]}"#.into())
+                } else {
+                    Ok(r#"{"data":[]}"#.into())
+                }
+            }
+        }
+        let (items, error) = poll_magpie(&MagpiePluginConfig::default(), &OnlyLive);
+        assert!(error.is_some());
+        assert!(
+            items
+                .iter()
+                .any(|item| item.id == "magpie:route" && item.value == "1")
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.id == "magpie:today" && item.value == "1.6M")
+        );
     }
 
     #[test]

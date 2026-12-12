@@ -303,6 +303,11 @@
   },
   "plugins": {
     "magpie": {
+      "quotaSummary": {
+        "capacityShare": "한도 가중치 적용",
+        "accountShares": "계정 환산량",
+        "coverage": "유효 계정 {valid}/{selected}"
+      },
       "todayName": "오늘의 Magpie 사용량",
       "concurrencyShort": "동시",
       "concurrencyName": "Magpie 동시 실행",
@@ -333,6 +338,10 @@
         "tokensPair": "{input} / {output}",
         "routeState": "Route Status",
         "routeStateIdle": "Idle",
+        "routeStateUnknown": "상태 알 수 없음",
+        "routeStateTimeout": "요청 시간 초과",
+        "routeStateUnavailable": "사용할 수 없음",
+        "routeStateDisabled": "비활성화됨",
         "routeStateActive": "{count} active",
         "routeStateWaiting": "{active} active, {waiting} waiting",
         "routeStateRerouted": "Succeeded after retry",

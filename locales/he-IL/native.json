@@ -307,6 +307,11 @@
   },
   "plugins": {
     "magpie": {
+      "quotaSummary": {
+        "capacityShare": "משוקלל לפי מכסה",
+        "accountShares": "יחידות חשבון",
+        "coverage": "חשבונות עם נתונים: {valid}/{selected}"
+      },
       "todayName": "השימוש ב־Magpie היום",
       "concurrencyShort": "תור",
       "concurrencyName": "פעילות במקביל ב־Magpie",
@@ -337,6 +342,10 @@
         "tokensPair": "{input} / {output}",
         "routeState": "מצב הניתוב",
         "routeStateIdle": "לא פעיל",
+        "routeStateUnknown": "מצב לא ידוע",
+        "routeStateTimeout": "תם זמן הבקשה",
+        "routeStateUnavailable": "לא זמין",
+        "routeStateDisabled": "מושבת",
         "routeStateActive": "פעילים: {count}",
         "routeStateWaiting": "פעילים: {active}, בהמתנה: {waiting}",
         "routeStateRerouted": "הצליח לאחר ניסיון נוסף",

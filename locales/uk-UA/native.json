@@ -308,6 +308,11 @@
   },
   "plugins": {
     "magpie": {
+      "quotaSummary": {
+        "capacityShare": "За обсягом квоти",
+        "accountShares": "Частки облікових записів",
+        "coverage": "Із даними: {valid}/{selected}"
+      },
       "todayName": "Використання Magpie за сьогодні",
       "concurrencyShort": "Черга",
       "concurrencyName": "Паралельні запити Magpie",
@@ -338,6 +343,10 @@
         "tokensPair": "{input} / {output}",
         "routeState": "Стан маршрутизації",
         "routeStateIdle": "Неактивно",
+        "routeStateUnknown": "Стан невідомий",
+        "routeStateTimeout": "Час очікування минув",
+        "routeStateUnavailable": "Недоступно",
+        "routeStateDisabled": "Вимкнено",
         "routeStateActive": "Активні: {count}",
         "routeStateWaiting": "Активні: {active}, очікують: {waiting}",
         "routeStateRerouted": "Успішно після повторної спроби",
