@@ -140,6 +140,12 @@ pub enum HostEvent {
     TaskbarCut,
     /// Middle-click on the taskbar monitor requests a memory release.
     TaskbarReleaseMemory,
+    /// Where the taskbar monitor lies changed while the settings page
+    /// asks (`shell::taskbar_reach`).
+    TaskbarReach,
+    /// The taskbar monitor being moved along the taskbar changed, or
+    /// stopped being moved (`shell::taskbar_adjusted`).
+    TaskbarAdjust,
     FilesDropped(Vec<String>),
     TaskManagerReady,
     WindowPicked(WindowPickOutcome),
@@ -149,6 +155,12 @@ pub enum HostEvent {
         command: &'static str,
         error: String,
     },
+    /// The history recorder has started failing to write its folder
+    /// (`history::write_failures_begun`): the records are not being saved.
+    HistoryNotSaved(argus_core::history::WriteFailure),
+    /// A failure to write the history ended or changed its cause
+    /// (`history::write_failures_changed`): what the settings say of it is old.
+    HistorySavingChanged,
     TestControl(serde_json::Value),
 }
 
@@ -171,10 +183,14 @@ impl HostEvent {
             Self::TaskbarCard(_) => "argus-taskbar-card",
             Self::TaskbarCut => "argus-taskbar-cut",
             Self::TaskbarReleaseMemory => "argus-taskbar-release-memory",
+            Self::TaskbarReach => "argus-taskbar-reach",
+            Self::TaskbarAdjust => "argus-taskbar-adjust",
             Self::FilesDropped(_) => "argus-files-dropped",
             Self::TaskManagerReady => "argus-taskmgr-ready",
             Self::WindowPicked(_) => "argus-window-picked",
             Self::SettingsNotSaved { .. } => "argus-settings-not-saved",
+            Self::HistoryNotSaved(_) => "argus-history-not-saved",
+            Self::HistorySavingChanged => "argus-history-saving-changed",
             Self::TestControl(_) => "test-control",
         }
     }
@@ -186,6 +202,10 @@ impl HostEvent {
                 | (Self::ThemeChanged { .. }, Self::ThemeChanged { .. })
                 | (Self::LanguageChanged, Self::LanguageChanged)
                 | (Self::TaskbarCut, Self::TaskbarCut)
+                | (Self::TaskbarReach, Self::TaskbarReach)
+                | (Self::TaskbarAdjust, Self::TaskbarAdjust)
+                | (Self::HistoryNotSaved(_), Self::HistoryNotSaved(_))
+                | (Self::HistorySavingChanged, Self::HistorySavingChanged)
         )
     }
 }

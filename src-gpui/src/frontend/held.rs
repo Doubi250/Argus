@@ -133,6 +133,7 @@ pub(in crate::frontend) struct Held {
     /// Each process's details, by the key of its row: those asked for
     /// lately, as the details pane drops the rest (`details_track`).
     pub(in crate::frontend) details: HashMap<String, ProcessDetails>,
+    pub(in crate::frontend) inspector: Option<std::sync::Arc<argus_core::inspector::Report>>,
     /// Each disk's details, by its index.
     pub(in crate::frontend) disk_details: HashMap<u64, DiskDetails>,
 }
@@ -140,6 +141,7 @@ pub(in crate::frontend) struct Held {
 impl Held {
     pub(in crate::frontend) fn new(settings: SettingsView, info: AppInfo) -> Self {
         Self {
+            inspector: None,
             settings,
             info,
             privilege: Heard::NotYet,
@@ -238,6 +240,9 @@ impl Held {
             (Answer::Details(key), AppReply::ProcessDetails(told)) => {
                 self.details.insert(key.clone(), told.clone());
             }
+            (Answer::Inspector, AppReply::Inspection(told)) => {
+                self.inspector = Some(std::sync::Arc::new(told.clone()));
+            }
             (Answer::DiskDetails(index), AppReply::DiskDetails(told)) => {
                 self.disk_details.insert(*index, (**told).clone());
             }
@@ -266,6 +271,9 @@ impl Held {
             Answer::HistoryEvents => self.history_events = Heard::NotYet,
             Answer::Details(key) => {
                 self.details.remove(key);
+            }
+            Answer::Inspector => {
+                self.inspector = None;
             }
             Answer::DiskDetails(index) => {
                 self.disk_details.remove(index);
@@ -301,6 +309,7 @@ impl Held {
             Answer::HistoryTable => given.table.is_some(),
             Answer::HistoryRange => given.range.came(),
             Answer::Details(key) => self.details.contains_key(key),
+            Answer::Inspector => self.inspector.is_some(),
             Answer::DiskDetails(index) => self.disk_details.contains_key(index),
             _ => false,
         }
@@ -439,6 +448,23 @@ mod tests {
         held.keep(&Answer::Debugger, &some);
         assert!(held.says_the_same(&Answer::Debugger, &some));
         assert!(!held.says_the_same(&Answer::Debugger, &none));
+    }
+
+    #[test]
+    fn an_unchanged_ai_access_status_says_the_same() {
+        // The settings page reads it every poll: an identical answer must
+        // not redraw the page.
+        use argus_app::automation::AccessStatus;
+        let mut held = Held::fresh();
+        let closed = AppReply::AiAccessStatus(AccessStatus::default());
+        let open = AppReply::AiAccessStatus(AccessStatus {
+            listening: true,
+            ..AccessStatus::default()
+        });
+        assert!(!held.says_the_same(&Answer::AiAccess, &closed));
+        held.keep(&Answer::AiAccess, &closed);
+        assert!(held.says_the_same(&Answer::AiAccess, &closed));
+        assert!(!held.says_the_same(&Answer::AiAccess, &open));
     }
 
     #[test]

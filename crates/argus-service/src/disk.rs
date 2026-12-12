@@ -40,6 +40,10 @@ impl DiskMonitor {
         self.reader.snapshot().map(|frame| (*frame).clone())
     }
 
+    pub fn shutdown(&self) {
+        self.reader.stop();
+    }
+
     #[cfg(test)]
     pub fn disabled() -> Self {
         Self {
@@ -228,6 +232,7 @@ mod tests {
             processes: Vec::new(),
             sessions: Vec::new(),
             leaks: Vec::new(),
+            windows: Vec::new(),
             process_network: false,
             external: Vec::new(),
         };
@@ -265,6 +270,7 @@ mod tests {
             processes,
             sessions: Vec::new(),
             leaks: Vec::new(),
+            windows: Vec::new(),
             process_network: false,
             external: Vec::new(),
         }

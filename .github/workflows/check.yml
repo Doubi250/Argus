@@ -82,8 +82,41 @@ jobs:
         run: pnpm docs:lint
       - name: Translations
         run: pnpm i18n
+      # Older clients compare the 1.28 headers with their newest embedded
+      # schema instead. Only provision the disposable Windows check runner.
+      - name: Prepare WinGet validator
+        shell: powershell
+        run: |
+          $pin = '1.30.320'
+          $current = if (Get-Command winget.exe -ErrorAction SilentlyContinue) { winget.exe --version }
+          Write-Host "Runner WinGet: $current"
+          if ($current -notmatch '^v(\d+\.\d+\.\d+)$' -or [version]$Matches[1] -lt [version]$pin) {
+            $base = "https://github.com/microsoft/winget-cli/releases/download/v$pin"
+            $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+            $deps = 'DesktopAppInstaller_Dependencies.zip'
+            $hashes = @{
+              $bundle = 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c'
+              $deps = '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0'
+            }
+            Set-Location $env:RUNNER_TEMP
+            foreach ($name in $hashes.Keys) {
+              curl.exe -fsSL --retry 3 "$base/$name" -o $name
+              if ($LASTEXITCODE -ne 0 -or (Get-FileHash $name).Hash -ne $hashes[$name]) {
+                throw "Failed to verify WinGet release asset: $name"
+              }
+            }
+            Expand-Archive $deps -DestinationPath winget-deps
+            $packages = (Get-ChildItem winget-deps/x64/*.appx).FullName
+            Add-AppxPackage -Path $bundle -DependencyPath $packages
+            $installed = (Get-AppxPackage Microsoft.DesktopAppInstaller).InstallLocation
+            $actual = & (Join-Path $installed 'winget.exe') --version
+            if ($LASTEXITCODE -ne 0 -or $actual -ne "v$pin") { throw "Unexpected WinGet: $actual" }
+            $installed | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+          }
       - name: Script tests
-        run: pnpm test
+        run: |
+          winget --version
+          pnpm test
       - name: rustfmt
         run: cargo fmt --all --check
       - name: Clippy

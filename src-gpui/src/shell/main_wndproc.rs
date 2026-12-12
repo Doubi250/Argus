@@ -304,6 +304,8 @@ fn taskbar_action(app: &Host, action: taskbar::Action) {
                 super::magpie_panel::open_at(clicked.rect);
             }
         }
+        taskbar::Action::Reach => app.emit(HostEvent::TaskbarReach),
+        taskbar::Action::Adjust => app.emit(HostEvent::TaskbarAdjust),
     }
 }
 
