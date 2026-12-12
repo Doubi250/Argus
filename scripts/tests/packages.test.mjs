@@ -60,6 +60,24 @@ function sampleWingetFiles(version = "0.8.0") {
   });
 }
 
+test("all four WinGet headers identify the 1.28 schema for their manifest type", () => {
+  const files = sampleWingetFiles("0.8.0");
+  const dir = wingetManifestDir("0.8.0");
+  // Mirror the case-insensitive $id check in WinGet's ManifestSchemaValidation.cpp.
+  for (const [suffix, type] of [
+    ["", "version"],
+    [".installer", "installer"],
+    [".locale.en-US", "defaultLocale"],
+    [".locale.zh-CN", "locale"],
+  ]) {
+    const yaml = files[`${dir}/${WINGET_ID}${suffix}.yaml`];
+    const header = yaml.split(/\r?\n/, 1)[0];
+    assert.equal(header.toLowerCase(), `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${type.toLowerCase()}.1.28.0.schema.json`);
+    assert.equal(yaml.match(/^ManifestType: (.+)$/m)?.[1], type);
+    assert.equal(yaml.match(/^ManifestVersion: (.+)$/m)?.[1], "1.28.0");
+  }
+});
+
 test("WinGet manifests render complete 1.28.0 multi-file metadata with en-US defaultLocale and dual arch", () => {
   const files = sampleWingetFiles("0.8.0");
   const dir = wingetManifestDir("0.8.0");
