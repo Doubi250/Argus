@@ -1461,6 +1461,7 @@ impl AppCommand {
                 | Self::TaskManagerStatus
                 | Self::PrivilegedServiceStatus
                 | Self::AiAccessStatus
+                | Self::PluginsStatus
                 | Self::UpdateStatus
                 | Self::RuleStats
         )
@@ -1828,6 +1829,12 @@ mod tests {
             }
             _ => {}
         }
+    }
+
+    #[test]
+    fn fixture_plugin_polls_do_not_replace_the_last_skipped_user_action() {
+        assert!(AppCommand::PluginsStatus.is_fixture_polled_skip());
+        assert!(!AppCommand::ReloadPlugins.is_fixture_polled_skip());
     }
 
     #[test]

@@ -883,9 +883,9 @@ fn a_click_begun_on_the_monitor_being_moved_lets_the_pointer_go_and_shows_nothin
     // foreground): the pointer goes free, and the release opens nothing.
     bar.worker.end_adjusting(true);
     assert_ne!(unsafe { GetCapture() }, window);
-    bar.worker.released();
+    bar.worker.released(window, [4, 4]);
     assert_eq!(toggles(bar.host), 0);
     // A click on the monitor no longer moved shows or hides the window.
-    bar.worker.released();
+    bar.worker.released(window, [4, 4]);
     assert_eq!(toggles(bar.host), 1);
 }
