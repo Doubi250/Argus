@@ -310,6 +310,11 @@
   },
   "plugins": {
     "magpie": {
+      "quotaSummary": {
+        "capacityShare": "حسب السعة",
+        "accountShares": "حصص الحسابات",
+        "coverage": "حسابات ببيانات: {valid}/{selected}"
+      },
       "todayName": "استخدام Magpie اليوم",
       "concurrencyShort": "قائمة الانتظار",
       "concurrencyName": "التزامن في Magpie",
@@ -340,6 +345,10 @@
         "tokensPair": "{input} / {output}",
         "routeState": "حالة التوجيه",
         "routeStateIdle": "خامل",
+        "routeStateUnknown": "الحالة غير معروفة",
+        "routeStateTimeout": "انتهت مهلة الطلب",
+        "routeStateUnavailable": "غير متاح",
+        "routeStateDisabled": "غير مفعّل",
         "routeStateActive": "نشط: {count}",
         "routeStateWaiting": "نشط: {active}، قيد الانتظار: {waiting}",
         "routeStateRerouted": "نجح بعد إعادة المحاولة",

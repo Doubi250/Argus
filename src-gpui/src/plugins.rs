@@ -4,7 +4,7 @@ use std::io::Read;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use argus_app::ports::PluginHttpClient;
+use argus_app::ports::{PluginHttpClient, PluginHttpFailure};
 use url::Host;
 
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -40,6 +40,13 @@ impl ReqwestPluginHttpClient {
     }
 }
 
+fn request_failure(error: reqwest::Error) -> PluginHttpFailure {
+    PluginHttpFailure {
+        timed_out: error.is_timeout(),
+        message: error.to_string(),
+    }
+}
+
 impl PluginHttpClient for ReqwestPluginHttpClient {
     fn get_text(
         &self,
@@ -47,6 +54,16 @@ impl PluginHttpClient for ReqwestPluginHttpClient {
         headers: &[(String, String)],
         timeout: Duration,
     ) -> Result<String, String> {
+        self.get_text_classified(url, headers, timeout)
+            .map_err(|error| error.message)
+    }
+
+    fn get_text_classified(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<String, PluginHttpFailure> {
         let client = self.client_for(url).clone();
         let url = url.to_owned();
         let headers = headers.to_vec();
@@ -57,13 +74,13 @@ impl PluginHttpClient for ReqwestPluginHttpClient {
                     req = req.header(k.trim(), v);
                 }
             }
-            let mut resp = req.send().await.map_err(|e| e.to_string())?;
+            let mut resp = req.send().await.map_err(request_failure)?;
             let status = resp.status();
             if !status.is_success() {
-                return Err(format!("HTTP {status}"));
+                return Err(format!("HTTP {status}").into());
             }
             let mut buf = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+            while let Some(chunk) = resp.chunk().await.map_err(request_failure)? {
                 let remaining = MAX_BODY_BYTES.saturating_sub(buf.len());
                 if remaining == 0 {
                     break;
@@ -76,7 +93,7 @@ impl PluginHttpClient for ReqwestPluginHttpClient {
                     break;
                 }
             }
-            String::from_utf8(buf).map_err(|e| e.to_string())
+            String::from_utf8(buf).map_err(|e| PluginHttpFailure::from(e.to_string()))
         })
     }
 }

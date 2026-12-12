@@ -15,6 +15,8 @@ use argus_view_logic::monitor_projection::{history_of, pair_history};
 use argus_view_logic::reading_card::{self, Device, figure_parts};
 use argus_view_logic::sensor_gap::SensorGap;
 
+mod quota;
+
 /// How many applications a card lists.
 const LISTED: usize = 5;
 /// The curve's size, logical pixels.
@@ -109,6 +111,7 @@ pub(in crate::frontend) struct ExternalDetail {
     level: ExternalLevel,
     tone: ExternalTone,
     history: Vec<f32>,
+    quota: Option<argus_view_logic::monitor_projection::magpie_quota::Card>,
 }
 
 /// Why the kernel sensors give the card no temperature (#448): what it
@@ -213,13 +216,19 @@ impl Desktop {
     /// What the card of `text` (a reading as saved) shows now; none for a
     /// reading without one (a battery's charge, the time since Windows
     /// started) or before the first sample.
-    pub(super) fn reading_detail(&self, text: &str) -> Option<Detail> {
+    pub(super) fn reading_detail(&self, text: &str, taskbar: bool) -> Option<Detail> {
         let reading = Reading::parse(text)?;
         let snapshot = self.snapshot.as_deref()?;
         if reading.metric == Metric::External {
+            use argus_view_logic::monitor_projection::{magpie, magpie_quota};
             let ext_id = reading.device.as_deref()?;
-            let found = snapshot.external.iter().find(|item| item.id == ext_id);
-            let ext = match found {
+            let routes_enabled = magpie::route_enabled(&self.held.settings.plugins);
+            let found = snapshot
+                .external
+                .iter()
+                .find(|item| item.id == ext_id)
+                .filter(|_| !taskbar || ext_id != magpie::ROUTE || routes_enabled);
+            let mut ext = match found {
                 Some(item) => ExternalDetail {
                     provider_name: item.provider_name.clone(),
                     title: if item.name.trim().is_empty() {
@@ -237,6 +246,7 @@ impl Desktop {
                     level: item.level,
                     tone: item.tone,
                     history: item.history.clone(),
+                    quota: None,
                 },
                 None => ExternalDetail {
                     provider_name: label("components.metrics.absent"),
@@ -247,8 +257,27 @@ impl Desktop {
                     level: ExternalLevel::Normal,
                     tone: ExternalTone::Plugin,
                     history: Vec::new(),
+                    quota: None,
                 },
             };
+            if taskbar {
+                let metrics = &self.held.settings.taskbar_monitor.metrics;
+                if let Some(rows) =
+                    magpie::hover_rows(ext_id, metrics, &snapshot.external, routes_enabled)
+                {
+                    ext.details.splice(0..0, rows);
+                } else if let Some(summary) =
+                    magpie_quota::card(ext_id, metrics, &snapshot.external)
+                {
+                    ext = ExternalDetail {
+                        provider_name: "Magpie".to_owned(),
+                        title: summary.title.clone(),
+                        value: format!("{} · {}", summary.totals[0].0, summary.totals[1].0),
+                        quota: Some(summary),
+                        ..Default::default()
+                    };
+                }
+            }
             return Some(Detail {
                 reading: text.to_owned(),
                 subtitle: ext.provider_name.clone(),
@@ -468,12 +497,12 @@ impl Flyout {
     /// The card of a reading (`Detail`): its device's main value and curve,
     /// three more figures, the applications using it the most, and where
     /// to see more.
-    pub(super) fn detail_card(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn detail_card(&self, p: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
         let Some(detail) = self.readings.detail.clone() else {
             return div();
         };
         if let Some(ext) = detail.external.clone() {
-            return self.external_detail_card(&ext, p, cx);
+            return self.external_detail_card(&ext, p, window, cx);
         }
         let device = detail.device.unwrap_or(Device::Cpu);
         let (glyph, color) = match device {
@@ -851,8 +880,11 @@ impl Flyout {
         &self,
         ext: &ExternalDetail,
         p: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let scale = window.scale_factor();
+        let tallest = self.anchor.tallest((GAP * scale).round() as i32) as f32 / scale;
         let accent = match ext.tone {
             ExternalTone::Plain => p.muted,
             ExternalTone::Cpu => p.cpu,
@@ -912,6 +944,7 @@ impl Flyout {
         let rows = ext.details.iter().map(|(k, v)| {
             div()
                 .flex()
+                .flex_shrink_0()
                 .items_center()
                 .justify_between()
                 .gap(px(12.))
@@ -927,6 +960,8 @@ impl Flyout {
                 .child(
                     div()
                         .flex_shrink_0()
+                        .max_w(px(186.))
+                        .truncate()
                         .text_size(theme::font(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .font_features(theme::tabular())
@@ -959,18 +994,50 @@ impl Flyout {
                 cx,
             ));
         div()
+            .max_h(px(tallest))
             .flex()
             .flex_col()
             .text_size(theme::font(13.))
-            .child(div().px(px(16.)).pt(px(14.)).child(header).child(value_row))
-            .when(!ext.details.is_empty(), |card| {
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(16.))
+                    .pt(px(14.))
+                    .child(header)
+                    .when(ext.quota.is_none(), |head| head.child(value_row))
+                    .when_some(ext.quota.as_ref(), |head, summary| {
+                        head.child(quota::totals(summary, p))
+                    }),
+            )
+            .when(!ext.details.is_empty() || ext.quota.is_some(), |card| {
                 card.child(div().mt(px(10.)).h(px(1.)).bg(p.stroke)).child(
                     div()
-                        .px(px(16.))
-                        .py(px(8.))
-                        .flex()
-                        .flex_col()
-                        .children(rows),
+                        .id("tray-plugin-rows")
+                        .relative()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.panel_scroll)
+                        .child(scrollbar::scrollbar(
+                            "tray-plugin-scrollbar",
+                            &self.panel_scroll,
+                            p.dark,
+                        ))
+                        .child(
+                            div()
+                                .px(px(16.))
+                                .py(px(8.))
+                                .flex()
+                                .flex_col()
+                                .children(rows)
+                                .when_some(ext.quota.as_ref(), |body, summary| {
+                                    body.children(
+                                        summary
+                                            .accounts
+                                            .iter()
+                                            .map(|account| quota::account(account, p)),
+                                    )
+                                }),
+                        ),
                 )
             })
             .when_some(ext.tooltip.clone(), |card, tip| {
@@ -983,7 +1050,7 @@ impl Flyout {
                         .child(tip),
                 )
             })
-            .child(footer)
+            .child(footer.flex_shrink_0())
     }
 
     /// Why the card has no temperature, under its figures: a thermometer

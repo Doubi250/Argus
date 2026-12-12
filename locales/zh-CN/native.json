@@ -303,6 +303,11 @@
   },
   "plugins": {
     "magpie": {
+      "quotaSummary": {
+        "capacityShare": "按额度加权",
+        "accountShares": "等值份额",
+        "coverage": "有效账户 {valid}/{selected}"
+      },
       "todayName": "今日 Magpie 用量",
       "concurrencyShort": "并发",
       "concurrencyName": "Magpie 当前并发",
@@ -333,6 +338,10 @@
         "tokensPair": "{input} / {output}",
         "routeState": "路由状态",
         "routeStateIdle": "空闲",
+        "routeStateUnknown": "状态未知",
+        "routeStateTimeout": "读取超时",
+        "routeStateUnavailable": "暂不可用",
+        "routeStateDisabled": "未启用",
         "routeStateActive": "处理中 ({count})",
         "routeStateWaiting": "处理中 {active} · 等待 {waiting}",
         "routeStateRerouted": "重试后成功",

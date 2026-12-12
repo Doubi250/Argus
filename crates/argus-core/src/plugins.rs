@@ -57,6 +57,39 @@ pub struct ExternalItem {
     pub history_value: Option<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<f32>,
+    /// Typed quota data for the built-in provider only. Do not recover it
+    /// from translated or rounded detail strings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub magpie_quota: Option<Box<MagpieQuota>>,
+}
+
+/// The two independent quota periods for one Magpie account. The normal
+/// per-account reading stays available to the picker and desktop monitor.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MagpieQuota {
+    pub provider: String,
+    pub remaining: bool,
+    /// Start a fresh series on login changes even when the picker ID stays
+    /// the same. Never persist account fingerprints.
+    #[serde(skip)]
+    pub series_key: u64,
+    pub five_hours: Option<QuotaPeriod>,
+    pub seven_days: Option<QuotaPeriod>,
+    /// In-memory observations of this account's 7d window, never its 5h
+    /// window. An hour without a sample has no point at all.
+    #[serde(skip)]
+    pub weekly: std::sync::Arc<[(u8, f32)]>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct QuotaPeriod {
+    pub used_percent: f64,
+    pub limit: Option<f64>,
+    pub unit: String,
+    pub reset_at: Option<i64>,
+    pub reset_hint: Option<String>,
 }
 
 /// Runtime status summary for a configured or file-loaded plugin provider.

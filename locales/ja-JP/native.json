@@ -305,6 +305,11 @@
   },
   "plugins": {
     "magpie": {
+      "quotaSummary": {
+        "capacityShare": "上限で加重",
+        "accountShares": "アカウント換算",
+        "coverage": "有効なアカウント {valid}/{selected}"
+      },
       "todayName": "本日の Magpie 使用量",
       "concurrencyShort": "同時",
       "concurrencyName": "Magpie 同時実行",
@@ -335,6 +340,10 @@
         "tokensPair": "{input} / {output}",
         "routeState": "Route Status",
         "routeStateIdle": "Idle",
+        "routeStateUnknown": "状態不明",
+        "routeStateTimeout": "取得タイムアウト",
+        "routeStateUnavailable": "利用不可",
+        "routeStateDisabled": "無効",
         "routeStateActive": "{count} active",
         "routeStateWaiting": "{active} active, {waiting} waiting",
         "routeStateRerouted": "Succeeded after retry",

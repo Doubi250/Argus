@@ -68,6 +68,31 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// The active-route suffix changes independently of the value. Reserve
+    /// space for two digits, without drawing a placeholder while idle.
+    fn name_width(&self, fonts: &impl Fonts, text: &str, size: i32) -> i32 {
+        let width = fonts.width(text, size, false);
+        if self.key != "external@magpie:today" || self.name.is_empty() {
+            return width;
+        }
+        let base = text
+            .rsplit_once('·')
+            .filter(|(_, n)| n.parse::<usize>().is_ok())
+            .map_or(text, |(base, _)| base);
+        // DirectWrite measures these in the user's name font. In a
+        // proportional face even "10" can be wider than "88". Measure
+        // the widest digit once per face/size (the painter caches it),
+        // not a different suffix on every update. Keep the actual width
+        // too, so that a three-digit count is never clipped.
+        let digit = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+            .into_iter()
+            .map(|digit| fonts.width(digit, size, false))
+            .max()
+            .unwrap_or_default();
+        let reserved = fonts.width(&format!("{base}·"), size, false) + 2 * digit;
+        width.max(reserved)
+    }
+
     /// What it is called where its device's colour marks it: its
     /// parameter's name after a reading of its device, else its short name.
     fn tag(&self) -> &str {
@@ -84,7 +109,12 @@ impl Cell {
     /// value it takes, so that its values written another way (another
     /// format or unit) start afresh, without the room of the old ones.
     fn kept(&self, style: &str) -> String {
-        format!("{style}:{}:{}:{}", self.key, self.label, self.widest)
+        let label = if self.key == "external@magpie:today" {
+            ""
+        } else {
+            &self.label
+        };
+        format!("{style}:{}:{label}:{}", self.key, self.widest)
     }
 
     /// What it is called in plain text after `before` (the cell above it,
@@ -1221,7 +1251,8 @@ fn labels(
             .collect::<Vec<_>>();
         let names = tags
             .iter()
-            .map(|tag| fonts.width(tag, font, false))
+            .zip(column)
+            .map(|(tag, (cell, _))| cell.name_width(fonts, tag, font))
             .collect::<Vec<_>>();
         let values = column
             .iter()
@@ -1329,7 +1360,7 @@ fn curves(
         let paint = curve_paint(group);
         let (width, curve) = match group.cells.as_slice() {
             [cell] => {
-                let name = fonts.width(cell.tag(), small, false);
+                let name = cell.name_width(fonts, cell.tag(), small);
                 let room = figure_width(fonts, &cell.widest, body, small).max(figure_width(
                     fonts,
                     &cell.value,
@@ -1470,7 +1501,7 @@ fn capsules(
                     paint: Paint::Ink,
                     shade: Shade::Name,
                 });
-                x += fonts.width(cell.tag(), name_size, false) + px(5.);
+                x += cell.name_width(fonts, cell.tag(), name_size) + px(5.);
                 // The value right after its name, as rates follow their
                 // arrows: room held for a wider one lies after it.
                 figure_from(
@@ -1569,7 +1600,7 @@ fn figures(
                     figure_width(fonts, &cell.value, large, unit),
                     figure_width(fonts, &cell.widest, large, unit),
                 );
-                let width = fonts.width(cell.tag(), name_size, false).max(room);
+                let width = cell.name_width(fonts, cell.tag(), name_size).max(room);
                 // In its device's colour even when the value is amber.
                 layout.runs.push(Run {
                     text: cell.tag().to_owned(),
@@ -1736,6 +1767,26 @@ mod tests {
         runs.iter()
             .filter(|run| run.value && run.shade == Shade::Full)
             .collect()
+    }
+
+    #[test]
+    fn magpie_periods_share_the_traffic_layout_in_large_figures() {
+        let group = keyed(
+            Group {
+                cells: vec![cell("Codex 5h", "1.4/2"), cell("Codex 7d", "0.8/2")],
+                ..Default::default()
+            },
+            "external@magpie:quota:codex:one",
+        );
+        let layout = lay_out(&[group], 48, 1., look(Style::Figures), &Even, None);
+        let run = |text: &str| layout.runs.iter().find(|run| run.text == text).unwrap();
+        let (a, b) = (run("Codex 5h"), run("Codex 7d"));
+        assert_eq!(a.x, b.x);
+        assert!(a.baseline < b.baseline);
+        assert_eq!(run("1.4/2").baseline, a.baseline);
+        assert_eq!(run("0.8/2").baseline, b.baseline);
+        assert_eq!(run("1.4/2").x, run("0.8/2").x);
+        assert!(run("1.4/2").x > a.x);
     }
 
     #[test]
@@ -2405,6 +2456,127 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(again.tiles[0].paint, Paint::High);
+    }
+
+    #[test]
+    fn magpie_badge_keeps_the_same_tile_and_click_target_while_idle() {
+        use super::Target;
+        let key = "external@magpie:today";
+        for style in [
+            Style::Labels,
+            Style::Figures,
+            Style::Curves,
+            Style::Capsules,
+        ] {
+            let mut before = None;
+            for label in [
+                "Magpie",
+                "Magpie·1",
+                "Magpie·9",
+                "Magpie·10",
+                "Magpie·99",
+                "Magpie",
+            ] {
+                let mut item = keyed(single(label, "1.6M"), key);
+                item.cells[0].name = label.into();
+                let layout = lay_out(&[item], 48, 1., look(style), &Even, None);
+                assert!(layout.runs.iter().any(|run| run.text == label));
+                let target = Target::Reading(key.into());
+                assert_eq!(layout.at(layout.width / 2, 24), Some(&target));
+                let size = (layout.width, layout.span(&target));
+                if let Some(previous) = before {
+                    assert_eq!(size, previous, "{style:?}");
+                }
+                before = Some(size);
+            }
+        }
+    }
+
+    #[test]
+    fn proportional_badges_keep_neighbors_hit_boxes_and_overflow_in_both_orientations() {
+        use super::{Target, lay_out_column};
+        // "88" is particularly narrow in this face. A representative
+        // string is insufficient to reserve the width of "10".
+        struct Proportional;
+        impl Fonts for Proportional {
+            fn width(&self, text: &str, size: i32, _: bool) -> i32 {
+                let units: i32 = text
+                    .chars()
+                    .map(|c| match c {
+                        '8' => 3,
+                        '0' | '1' => 10,
+                        _ => 6,
+                    })
+                    .sum();
+                (units * size + 9) / 10
+            }
+            fn cap(&self, size: i32) -> f32 {
+                size as f32 * 0.7
+            }
+        }
+        let key = "external@magpie:today";
+        let target = Target::Reading(key.into());
+        for style in [
+            Style::Labels,
+            Style::Figures,
+            Style::Curves,
+            Style::Capsules,
+        ] {
+            for vertical in [false, true] {
+                let mut before: Option<Layout> = None;
+                for label in [
+                    "Magpie",
+                    "Magpie·1",
+                    "Magpie·9",
+                    "Magpie·10",
+                    "Magpie·99",
+                    "Magpie",
+                ] {
+                    let mut item = keyed(single(label, "1.6M"), key);
+                    item.cells[0].name = label.into();
+                    let groups = [item, keyed(single("CPU", "32%"), "cpu")];
+                    // Constrain subsequent layouts exactly to the first,
+                    // so even a tiny growth can push the neighbor off.
+                    let layout = if vertical {
+                        let room = before.as_ref().map_or(i32::MAX, |layout| layout.height);
+                        lay_out_column(&groups, 76, 1., look(style), &Proportional, None, room)
+                    } else {
+                        let room = before.as_ref().map_or(i32::MAX, |layout| layout.width);
+                        lay_out_within(&groups, 48, 1., look(style), &Proportional, None, room)
+                    };
+                    assert!(layout.cut.is_empty());
+                    assert!(layout.span(&target).is_some());
+                    assert!(layout.runs.iter().any(|run| run.text == label));
+                    assert!(
+                        !layout
+                            .runs
+                            .iter()
+                            .any(|run| run.text == "Magpie·0" || run.text == "Magpie·88")
+                    );
+                    if let Some(first) = &before {
+                        assert_eq!(layout.width, first.width);
+                        assert_eq!(layout.height, first.height);
+                        assert_eq!(layout.spots, first.spots);
+                        let anchors = |l: &Layout| {
+                            l.runs
+                                .iter()
+                                .map(|run| (run.x, run.baseline, run.size))
+                                .collect::<Vec<_>>()
+                        };
+                        assert_eq!(anchors(&layout), anchors(first));
+                    } else {
+                        before = Some(layout);
+                    }
+                }
+            }
+        }
+        let mut cell = cell("Magpie·100", "1.6M");
+        cell.key = key.into();
+        cell.name = cell.label.clone();
+        assert!(
+            cell.name_width(&Proportional, cell.tag(), 14)
+                >= Proportional.width(cell.tag(), 14, false)
+        );
     }
 
     #[test]
