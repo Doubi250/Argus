@@ -19,6 +19,7 @@ mod owner;
 mod pe_version;
 mod pipe;
 mod pipe_server;
+pub mod platform;
 mod poller;
 mod protocol;
 mod registration;
@@ -69,7 +70,8 @@ const REMOVE_ARG: &str = "--argus-service-remove";
 /// installed service in the same elevation.
 const REFRESH_ARG: &str = "--argus-service-refresh";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const PROTOCOL: u32 = 14;
+// Upstream v14 lacks ReleaseMemoryDeep, while custom v14 lacks MemorySnapshot and CpuSets.
+const PROTOCOL: u32 = 15;
 
 /// Handle service/helper modes before starting the native UI, its singleton or sampler.
 pub fn run_mode() -> Option<i32> {

@@ -9,6 +9,7 @@ import {
   formatReleaseNotes,
   isStableVersion,
   MINIMUM_OS_VERSION,
+  onlyWingetSchemaWarnings,
   PACKAGE_ORIGIN,
   PACKAGE_REPO,
   parseChecksums,
@@ -60,7 +61,7 @@ function sampleWingetFiles(version = "0.8.0") {
   });
 }
 
-test("all four WinGet headers identify the 1.28 schema for their manifest type", () => {
+test("all four WinGet headers identify the current schema for their manifest type", () => {
   const files = sampleWingetFiles("0.8.0");
   const dir = wingetManifestDir("0.8.0");
   // Mirror the case-insensitive $id check in WinGet's ManifestSchemaValidation.cpp.
@@ -72,13 +73,13 @@ test("all four WinGet headers identify the 1.28 schema for their manifest type",
   ]) {
     const yaml = files[`${dir}/${WINGET_ID}${suffix}.yaml`];
     const header = yaml.split(/\r?\n/, 1)[0];
-    assert.equal(header.toLowerCase(), `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${type.toLowerCase()}.1.28.0.schema.json`);
+    assert.equal(header.toLowerCase(), `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${type.toLowerCase()}.${WINGET_SCHEMA}.schema.json`);
     assert.equal(yaml.match(/^ManifestType: (.+)$/m)?.[1], type);
-    assert.equal(yaml.match(/^ManifestVersion: (.+)$/m)?.[1], "1.28.0");
+    assert.equal(yaml.match(/^ManifestVersion: (.+)$/m)?.[1], WINGET_SCHEMA);
   }
 });
 
-test("WinGet manifests render complete 1.28.0 multi-file metadata with en-US defaultLocale and dual arch", () => {
+test("WinGet manifests render complete multi-file metadata with en-US defaultLocale and dual arch", () => {
   const files = sampleWingetFiles("0.8.0");
   const dir = wingetManifestDir("0.8.0");
   assert.equal(dir, "manifests/r/Ray-lea/Argus/0.8.0");
@@ -89,8 +90,19 @@ test("WinGet manifests render complete 1.28.0 multi-file metadata with en-US def
     `${dir}/${WINGET_ID}.yaml`,
   ]);
 
+  for (const [suffix, type] of [
+    ["", "version"],
+    [".installer", "installer"],
+    [".locale.en-US", "defaultLocale"],
+    [".locale.zh-CN", "locale"],
+  ]) {
+    const lines = files[`${dir}/${WINGET_ID}${suffix}.yaml`].split("\n");
+    assert.equal(lines[0], `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${type}.${WINGET_SCHEMA}.schema.json`);
+    assert.ok(lines.includes(`ManifestType: ${type}`));
+    assert.ok(lines.includes(`ManifestVersion: ${WINGET_SCHEMA}`));
+  }
+
   const versionYaml = files[`${dir}/${WINGET_ID}.yaml`];
-  assert.match(versionYaml, new RegExp(`^# yaml-language-server: \\$schema=https://aka\\.ms/winget-manifest\\.version\\.${WINGET_SCHEMA}\\.schema\\.json`));
   assert.match(versionYaml, new RegExp(`^DefaultLocale: ${WINGET_DEFAULT_LOCALE}$`, "m"));
   assert.match(versionYaml, /^PackageVersion: 0\.8\.0$/m);
 
@@ -116,6 +128,8 @@ test("WinGet manifests render complete 1.28.0 multi-file metadata with en-US def
   assert.match(enYaml, /^License: AGPL-3\.0-or-later$/m);
   assert.match(enYaml, /^LicenseUrl: https:\/\/github\.com\/Ray-lea\/Argus\/blob\/v0\.8\.0\/LICENSE$/m);
   assert.match(enYaml, /GPUI Kit/);
+  assert.match(enYaml, /14 interface languages/);
+  assert.match(enYaml, /^  DocumentUrl: https:\/\/argustask\.com\/en\/docs\/$/m);
   assert.doesNotMatch(enYaml, /Tauri|SolidJS/);
   assert.match(enYaml, /  - Per-GPU history: Added history support with argus\.exe\./);
 
@@ -125,6 +139,8 @@ test("WinGet manifests render complete 1.28.0 multi-file metadata with en-US def
   assert.match(zhYaml, /^PackageUrl: https:\/\/argustask\.com\/$/m);
   assert.match(zhYaml, /^PrivacyUrl: https:\/\/argustask\.com\/privacy\/$/m);
   assert.match(zhYaml, /GPUI Kit/);
+  assert.match(zhYaml, /14 种界面语言/);
+  assert.match(zhYaml, /^  DocumentUrl: https:\/\/argustask\.com\/docs\/$/m);
   assert.match(zhYaml, /  - 分显卡历史：支持在文档中查看 argus\.exe 记录。/);
 });
 
@@ -368,6 +384,33 @@ test("submitWingetManifests creates a PR via Git Data API, updates existing PRs,
   );
 });
 
+test("only the four verified WinGet schema header warnings are compatible", () => {
+  const files = sampleWingetFiles();
+  const dir = wingetManifestDir("0.8.0");
+  const read = (name) => files[`${dir}/${name}`];
+  const warnings = Object.entries(files).map(([path, body]) =>
+    `Manifest Warning: The schema header URL does not match the expected pattern. Value: ${body.split("\n")[0]} Line: 1, Column: 25 File: ${basename(path)}`,
+  );
+  const result = {
+    status: 0x8a150028,
+    stdout: ["Manifest validation succeeded with warnings.", ...warnings].join("\r\n"),
+    stderr: "",
+  };
+  assert.equal(onlyWingetSchemaWarnings(result, read), true);
+  for (const changed of [
+    { status: 1 },
+    { stderr: "Manifest Warning: An unknown field was found." },
+    { stdout: result.stdout.replace(warnings[0], warnings[1]) },
+    { stdout: result.stdout.replace(WINGET_SCHEMA, "1.12.0") },
+    { stdout: result.stdout.replace(warnings[0], "") },
+  ]) {
+    assert.equal(onlyWingetSchemaWarnings({ ...result, ...changed }, read), false);
+  }
+  for (const field of ["$schema=", "ManifestType:", "ManifestVersion:"]) {
+    assert.equal(onlyWingetSchemaWarnings(result, (name) => read(name).replace(field, "invalid")), false);
+  }
+});
+
 test("generated WinGet manifests for the current repo changelog pass local winget validate when available", async (t) => {
   if (process.platform !== "win32") {
     t.skip("winget CLI is Windows-only");
@@ -410,9 +453,10 @@ test("generated WinGet manifests for the current repo changelog pass local winge
   }
 
   const manifestDir = join(scratch, wingetManifestDir(app.version));
-  const result = spawnSync("winget", ["validate", "--manifest", manifestDir], {
+  const result = spawnSync(process.execPath, [join(repoRoot, "scripts/packages.mjs"), "validate", manifestDir], {
     encoding: "utf8",
     windowsHide: true,
   });
+  if (result.stderr) t.diagnostic(result.stderr.trim());
   assert.equal(result.status, 0, `winget validate failed:\n${result.stdout}\n${result.stderr}`);
 });

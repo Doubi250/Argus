@@ -5,7 +5,7 @@
     {"note":"the desktop monitor's readings on the components page"},
     {"control":{"page":"components"}},
     {"control":{"desktopMonitor":{"enabled":true}},"wait":1500},
-    {"control":{"wheel":{"x":550,"y":500,"lines":-8}},"capture":"metrics-before"},
+    {"control":{"reveal":"desktopMetrics-memory-memory","pointerOutside":true},"capture":"metrics-before"},
     {"note":"three clicks in quick succession: each counts, nothing else on the page moves"},
     {"record":{"name":"clicks","ms":2000},"wait":700},
     {"control":{"clickAnchor":"desktopMetrics-cpu-cpuTemperature"}},
@@ -26,7 +26,7 @@
       {"info":{"id":"7001","name":"NVIDIA GeForce RTX 4060 Laptop GPU","dedicatedTotal":8589934592,"sharedTotal":0,"engines":[]},"util":14.3,"utilSource":"windows","engines":[],"dedicatedUsed":3221225472,"sharedUsed":0,"temperature":52,"clockMhz":1972,"boardPower":26},
       {"info":{"id":"7002","name":"Intel(R) UHD Graphics","dedicatedTotal":134217728,"sharedTotal":0,"engines":[]},"util":6.2,"utilSource":"windows","engines":[],"dedicatedUsed":0,"sharedUsed":0}
     ]}}},"wait":900},
-    {"control":{"wheel":{"x":550,"y":500,"lines":-12}}},
+    {"control":{"reveal":"desktopMetrics-disk-0-diskTemperature","pointerOutside":true}},
     {"control":{"clickAnchor":"desktopMetrics-disk-0-diskTemperature"}},
     {"control":{"clickAnchor":"desktopMetrics-network-0-network"}},
     {"control":{"clickAnchor":"desktopMetrics-gpu-1-gpu"}},
