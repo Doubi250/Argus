@@ -24,35 +24,6 @@ fn groups(timings: &[MemoryTiming], amd: bool) -> Vec<(String, MemoryTiming)> {
     out
 }
 
-fn entries(t: &MemoryTiming, lp: bool) -> Vec<(&'static str, u32)> {
-    let mut row = vec![("tCL", t.cl.into())];
-    if let Some(wr) = t.rcd_wr {
-        row.extend([("tRCDRD", t.rcd.into()), ("tRCDWR", wr.into())]);
-    } else {
-        row.push(("tRCD", t.rcd.into()));
-    }
-    row.extend([
-        (if lp { "tRPpb" } else { "tRP" }, t.rp.into()),
-        ("tRAS", t.ras.into()),
-    ]);
-    for (name, v) in [
-        ("tCWL", t.cwl),
-        ("tRC", t.rc),
-        ("tRFC", t.rfc),
-        ("tFAW", t.faw),
-        ("tRRD_S", t.rrd_s),
-        ("tRRD_L", t.rrd_l),
-    ] {
-        if let Some(v) = v {
-            row.push((name, v.into()))
-        }
-    }
-    if let Some(v) = t.refi {
-        row.push(("tREFI", v))
-    }
-    row
-}
-
 impl Desktop {
     pub(super) fn memory_sensor_cards(
         &self,
@@ -124,12 +95,11 @@ impl Desktop {
         let width = (self.detail_width(window) - 34.) * 13. / f32::from(theme::font(13.));
         let mut cards = Vec::new();
         let amd = hw.cpu.vendor == "AuthenticAMD";
-        let lp = matches!(hw.memory.kind.as_deref(), Some("LPDDR4" | "LPDDR5"));
         let rows = groups(&data.timings, amd);
         if !rows.is_empty() {
             let mut tables = div().flex().flex_col().gap(px(12.));
             for (name, record) in rows {
-                let timings = entries(&record, lp);
+                let timings = record.entries(hw.memory.kind.as_deref());
                 let fit = (((width + 12.) / 83.).floor() as usize).clamp(1, 12);
                 let cols = timings.len().div_ceil(timings.len().div_ceil(fit));
                 let row = div()
@@ -184,6 +154,8 @@ impl Desktop {
                 self.reading_grid(cells, width),
             ));
         }
+        // Said in place of "no timings": what is missing is support for them.
+        let hint = self.support_hint(hardware_support::SupportScope::Memory, cx);
         let mut notes = Vec::new();
         for (state, key) in [
             (data.timing_state, "noTiming"),
@@ -191,6 +163,7 @@ impl Desktop {
         ] {
             let message = match state {
                 SensorState::Ready => continue,
+                SensorState::Unsupported if key == "noTiming" && hint.is_some() => continue,
                 SensorState::NoData | SensorState::Unsupported => {
                     label(&format!("performance.memory.{key}"))
                 }
@@ -209,13 +182,14 @@ impl Desktop {
                     .into_any_element(),
             );
         }
+        cards.extend(hint);
         cards
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MemoryTiming, entries, groups};
+    use super::{MemoryTiming, groups};
     #[test]
     fn identical_channels_share_a_single_set_of_values() {
         let a = MemoryTiming {
@@ -234,8 +208,8 @@ mod tests {
             rcd_wr: Some(32),
             ..a.clone()
         };
-        assert_eq!(entries(&a, false).len(), 4);
-        assert_eq!(entries(&c, false).len(), 5);
+        assert_eq!(a.entries(Some("DDR5")).len(), 4);
+        assert_eq!(c.entries(Some("DDR5")).len(), 5);
         assert_eq!(groups(&[a, b, c], false).len(), 2);
     }
 }

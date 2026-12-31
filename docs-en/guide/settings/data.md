@@ -7,7 +7,7 @@ This section contains the following settings:
 | Setting | Values | Effect |
 | --- | --- | --- |
 | Refresh rate | Every 0.5, 1 (default), 2, or 5 s | Foreground sampling interval |
-| Refresh rate while minimized | Every 0.5, 1, 2, 5 (default), 10, or 30 s | Sampling interval while the window is minimized |
+| Refresh rate while minimized | Every 0.5, 1, 2, 5 (default), 10, or 30 s | Sampling interval while the window is minimized to the taskbar |
 | Free memory when hidden | After 1, 10 (default), or 30 min, or Never | Releases UI caches and returns unused memory after the window stays hidden |
 | Byte units | Traditional (default), Binary IEC, Decimal SI | Unit system used for byte-based values |
 | Network speed unit | Bytes per second (default), bits per second | Unit used for network rates |
@@ -21,9 +21,15 @@ This section contains the following settings:
 
 A shorter **Refresh rate** updates readings more frequently at higher sampling cost. The refresh control in the status bar can switch intervals or pause UI updates; while paused, history and rules continue sampling every 5 seconds.
 
-**Refresh rate while minimized** applies when the window is minimized. While minimized, the interface stops drawing and only sampling continues. Longer intervals reduce background cost, though rules can take up to one interval to apply to newly started programs, and intervals above 5 seconds record history more sparsely.
+**Refresh rate while minimized** applies when the window is minimized to the taskbar. While minimized, the interface stops drawing and only sampling continues. Longer intervals reduce background cost, though rules can take up to one interval to apply to newly started programs, and intervals above 5 seconds record history more sparsely.
+
+Once the window is closed to the background or hidden in the tray, sampling follows **Refresh rate in the tray** on the Components page instead; see [Closing the window and background refresh rate](../resident-mode.md#closing-the-window-and-background-refresh-rate). The description of each option states which window state it applies to.
 
 While the desktop monitor or taskbar monitor is shown, sampling follows **Refresh rate**, and **Refresh rate while minimized** does not apply. When either monitor is active and this interval differs from **Refresh rate**, the dropdown appears dimmed (still selectable, taking effect once the monitors are turned off), and an expanded line beneath the description states which monitor is active and the actual sampling interval.
+
+During system suspend, Argus pauses sampling, tray icon updates, and the taskbar monitor. On Modern Standby PCs, sampling pauses as soon as the display turns off. Dimming or locking alone leaves the interval unchanged. On other PCs, sampling, history, and rules continue at the usual interval even with the screen locked or off.
+
+Open windows stop drawing while the screen is locked or off and show the latest readings immediately on unlock or wake. During Remote Desktop use, turning off the local screen does not interrupt sampling. If the screen is still off when the session disconnects, the Modern Standby pause resumes. Pauses leave gaps in history. Process rules resume checking new processes when sampling restarts.
 
 ### Intervals shorter than 5 seconds
 
@@ -55,7 +61,7 @@ Under Decimal SI, values sized in powers of 1024 are shown as their true decimal
 
 When **Record history** is turned off, **What to record** collapses while existing data continues to be cleaned up and merged under the retention limits. For viewing and interacting with history, see [History](../history.md).
 
-Under **What to record**, system totals are always recorded. The following categories can be turned off individually: Processor extras, Sensors, Memory details, System counts, Each disk, Each network adapter, Each GPU, Battery details, and per-process disk, network, and GPU memory readings.
+Under **What to record**, system totals are always recorded. The following categories can be turned off individually: Processor extras, Sensors, Memory details, System counts, Each disk, Each network adapter, Each GPU, device and per-process NPU usage, Battery details, and per-process disk, network, and GPU memory readings.
 
 Items that require the privileged service display a shield badge and begin recording once the service is available. **Processes per frame** can be set to About 20 (default), About 40, or All active processes. The bottom of the card estimates the size of a full day of continuous recording with the current selection.
 
@@ -92,4 +98,4 @@ When using a custom location, **Restore default** moves back to the default fold
 
 If history persistently fails to write to the configured location (for example, due to access denied or a full disk), a toast in the bottom-right corner warns that history is not being saved with a **Change location** button jumping here; this card also states the reason until writing recovers.
 
-**Saved history** displays the space used by history, the date of the earliest record, and the breakdown across System readings, Processes, and Observations. **Clear** deletes all history records after confirmation.
+**Saved history** displays the space used by history, the date of the earliest record, and the breakdown across System readings, Processes, and Observations. **Clear** deletes all history records after confirmation and also clears saved [digital signature verification results](../processes.md#digital-signature-verification); results of verifications still in progress at that moment are not saved either. If the verification results file cannot be deleted, Argus reports that clearing failed, and you can click **Clear** again.

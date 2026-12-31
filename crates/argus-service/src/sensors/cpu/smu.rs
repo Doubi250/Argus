@@ -1,22 +1,36 @@
 //! Fixed SMU telemetry calls only. Table layouts are exact-version matches;
 //! no arbitrary mailbox command, address or physical-memory access is exposed.
+mod dragon_range;
+pub(super) use dragon_range::incomplete_sample;
+mod power_header;
+
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use argus_core::hardware::{
-    CoreTemperature, CpuMetricKind as Kind, CpuSensorSource as Source, CpuSensors, SmuState,
+    CoreTemperature, CpuMetric, CpuMetricKind as Kind, CpuSensorSource as Source, CpuSensors,
+    SmuState, UnsupportedSmuTable,
 };
 use serde::Deserialize;
 
 use super::telemetry::CoreSampler;
 use super::{AMD_READING_MAX_AGE, Identity, Module, PciGuard, known_smu, valid};
 
-const BLOB: &[u8] = include_bytes!("../../../vendor/pawnio/RyzenSMU.bin");
+pub(super) const BLOB: &[u8] = include_bytes!("../../../vendor/pawnio/RyzenSMU.bin");
 
 #[derive(Debug, Deserialize)]
-struct Layout {
+struct Processor {
+    family: u32,
+    first: u32,
+    last: u32,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Layout {
     version: u32,
+    processor: Option<Processor>,
     bytes: usize,
+    power_header: Option<power_header::PowerHeader>,
     fclk: i32,
     uclk: i32,
     mclk: i32,
@@ -30,12 +44,70 @@ struct Layout {
     rails: usize,
 }
 
+impl Layout {
+    fn sample_cells(&self) -> usize {
+        // Header-only layouts need no access to the unverified tail.
+        let bytes = self.power_header.as_ref().map_or(self.bytes, |h| h.bytes());
+        bytes.min(self.bytes).min(4096).div_ceil(8)
+    }
+}
+
 fn layouts() -> &'static [Layout] {
     static VALUE: OnceLock<Vec<Layout>> = OnceLock::new();
     VALUE.get_or_init(|| {
         serde_json::from_str(include_str!("../../../vendor/cpu-layouts/amd-smu.json"))
             .expect("embedded SMU layouts")
     })
+}
+
+/// Tables of a known size whose offsets nobody has confirmed. They bound a
+/// sample for a support report; no reading comes from them.
+fn candidates() -> &'static [Layout] {
+    static VALUE: OnceLock<Vec<Layout>> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../vendor/cpu-layouts/amd-smu-candidates.json"
+        ))
+        .expect("embedded SMU candidate layouts")
+    })
+}
+
+/// The confirmed layout of a table on this processor, or why there is none.
+pub(super) fn layout_for(
+    version: u32,
+    id: Identity,
+) -> Result<&'static Layout, UnsupportedSmuTable> {
+    let layout = layouts()
+        .iter()
+        .find(|l| l.version == version)
+        .ok_or(UnsupportedSmuTable::Version)?;
+    if layout.processor.as_ref().is_none_or(|p| {
+        !id.intel && id.family == p.family && (p.first..=p.last).contains(&id.model)
+    }) {
+        Ok(layout)
+    } else {
+        Err(UnsupportedSmuTable::Processor)
+    }
+}
+
+/// The size of a table, confirmed layout or not.
+pub(super) fn table_bytes(version: u32) -> Option<usize> {
+    layouts()
+        .iter()
+        .chain(candidates())
+        .find(|l| l.version == version)
+        .map(|l| l.bytes)
+}
+
+/// What the unconfirmed offsets of a table give, for a support report only.
+pub(super) fn candidate_metrics(version: u32, words: &[u32]) -> Vec<CpuMetric> {
+    let Some(layout) = candidates().iter().find(|l| l.version == version) else {
+        return Vec::new();
+    };
+    let table: Vec<f32> = words.iter().map(|word| f32::from_bits(*word)).collect();
+    let mut frame = CpuSensors::default();
+    decode(layout, &table, &mut frame, &[]);
+    frame.metrics
 }
 
 #[derive(Default)]
@@ -49,7 +121,7 @@ pub(super) struct Smu {
 
 struct CachedTable {
     at: Instant,
-    version: u32,
+    layout: &'static Layout,
     values: Vec<f32>,
 }
 
@@ -95,19 +167,18 @@ impl Smu {
             self.resolved = Some(Instant::now());
         }
         frame.smu_table_version = self.version;
-        let Some(layout) = layouts().iter().find(|l| Some(l.version) == self.version) else {
-            self.cached = None;
-            frame.smu_state = Some(SmuState::UnsupportedTable);
-            return;
+        let layout = match layout_for(self.version.unwrap_or_default(), id) {
+            Ok(layout) => layout,
+            Err(reason) => {
+                self.cached = None;
+                frame.smu_state = Some(SmuState::UnsupportedTable);
+                frame.unsupported_smu_table = Some(reason);
+                return;
+            }
         };
-        if !known_smu::eligible(layout.version, id) {
-            self.cached = None;
-            frame.smu_state = Some(SmuState::UnsupportedTable);
-            return;
-        }
         // The signed module maps at most one page. Large Threadripper tables
         // still have their scalar rail/clock fields within this first page.
-        let cells = layout.bytes.min(4096).div_ceil(8);
+        let cells = layout.sample_cells();
         let mut raw = [0u64; 512];
         if !module.call_retry_prereq(b"ioctl_update_pm_table", &[], &mut [])
             || !module.call(b"ioctl_read_pm_table", &[], &mut raw[..cells])
@@ -116,22 +187,38 @@ impl Smu {
             self.apply_cached(frame, cores);
             return;
         }
+        let at = Instant::now();
         let values: Vec<f32> = raw[..cells]
             .iter()
             .flat_map(|v| [f32::from_bits(*v as u32), f32::from_bits((v >> 32) as u32)])
             .collect();
-        if !values.iter().any(|v| v.is_finite() && *v != 0.0) {
+        if !values.iter().any(|v| v.is_finite() && *v != 0.0)
+            || dragon_range::incomplete_sample(layout.version, &values)
+            || layout
+                .power_header
+                .as_ref()
+                .is_some_and(|h| !h.valid(&values))
+        {
             frame.smu_state = Some(SmuState::Unavailable);
             self.apply_cached(frame, cores);
             return;
         }
         decode(layout, &values, frame, cores);
         frame.smu_state = Some(SmuState::Ready);
-        self.cached = Some(CachedTable {
-            at: Instant::now(),
-            version: layout.version,
-            values,
-        });
+        self.cached = Some(CachedTable { at, layout, values });
+    }
+
+    /// The package energy delta is collected after SMU. Never compare a
+    /// value retained across bus contention with a fresh package sample.
+    pub(super) fn confirm_ppt(&self, frame: &mut CpuSensors, started: Instant) {
+        if let Some(sample) = &self.cached
+            && let Some(header) = &sample.layout.power_header
+            && frame.smu_table_version == Some(sample.layout.version)
+            && sample.at >= started
+            && sample.at.elapsed() <= Duration::from_millis(250)
+        {
+            header.confirm_ppt(&sample.values, frame);
+        }
     }
 
     fn apply_cached(&self, frame: &mut CpuSensors, cores: &[CoreSampler]) -> bool {
@@ -141,11 +228,11 @@ impl Smu {
         if cached.at.elapsed() >= AMD_READING_MAX_AGE {
             return false;
         }
-        let Some(layout) = layouts().iter().find(|l| l.version == cached.version) else {
+        if self.version != Some(cached.layout.version) {
             return false;
-        };
-        decode(layout, &cached.values, frame, cores);
-        frame.smu_table_version = Some(cached.version);
+        }
+        decode(cached.layout, &cached.values, frame, cores);
+        frame.smu_table_version = self.version;
         frame.smu_state = Some(SmuState::Ready);
         true
     }
@@ -161,6 +248,10 @@ fn at(table: &[f32], offset: i32, low: f64, high: f64) -> Option<f32> {
 }
 
 fn decode(layout: &Layout, table: &[f32], frame: &mut CpuSensors, cores: &[CoreSampler]) {
+    if let Some(header) = &layout.power_header {
+        header.decode(table, frame);
+        return;
+    }
     for (kind, offset, low, high) in [
         (Kind::FabricMhz, layout.fclk, 50.0, 10000.0),
         (Kind::UncoreMhz, layout.uclk, 50.0, 10000.0),
@@ -232,6 +323,7 @@ fn decode(layout: &Layout, table: &[f32], frame: &mut CpuSensors, cores: &[CoreS
     }
     // Named fields corroborated by the pinned LibreHardwareMonitor and RyzenAdj decoders.
     let fields: &[(Kind, usize, f64, f64)] = match layout.version {
+        0x540108 | 0x540208 => dragon_range::FIELDS,
         0x621202 => &[
             (Kind::PptLimitWatts, 0, 1.0, 2000.0),
             (Kind::PptWatts, 1, 0.0, 2000.0),
@@ -306,12 +398,15 @@ fn decode(layout: &Layout, table: &[f32], frame: &mut CpuSensors, cores: &[CoreS
     }
     known_smu::decode(layout.version, table, frame, cores);
     known_smu::percentages(frame);
+    let dragon = dragon_range::CoreBlock::new(layout.version, table, cores);
     for reading in &mut frame.cores {
         let Some(core) = cores.iter().find(|c| c.core == reading.core) else {
             continue;
         };
         let Some(slot) = core.smu_slot else { continue };
-        if layout.version == 0x621202 && slot < 16 {
+        if let Some(block) = &dragon {
+            block.apply(slot, reading);
+        } else if layout.version == 0x621202 && slot < 16 {
             reading.celsius = at(table, (333 + slot) as i32 * 4, 1.0, 125.0);
             reading.vid = at(table, (317 + slot) as i32 * 4, 0.1, 2.0);
             reading.watts = reading
@@ -342,6 +437,16 @@ fn decode(layout: &Layout, table: &[f32], frame: &mut CpuSensors, cores: &[CoreS
         .or(frame.core_vid);
 }
 
+/// Every table layout, on a table of any length.
+#[cfg(test)]
+pub(super) fn fuzz(table: &[f32], cores: &[CoreSampler]) -> CpuSensors {
+    let mut frame = CpuSensors::default();
+    for layout in layouts().iter().chain(candidates()) {
+        decode(layout, table, &mut frame, cores);
+    }
+    frame
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,9 +456,10 @@ mod tests {
         let mut values = vec![f32::NAN; 613];
         values[49] = 1.21;
         let mut smu = Smu {
+            version: Some(0x621202),
             cached: Some(CachedTable {
                 at: Instant::now(),
-                version: 0x621202,
+                layout: layouts().iter().find(|l| l.version == 0x621202).unwrap(),
                 values,
             }),
             ..Default::default()
@@ -399,7 +505,9 @@ mod tests {
     #[test]
     fn table_layouts_are_bounded_unique_and_never_fall_back_to_candidates() {
         let mut versions = std::collections::HashSet::new();
-        for layout in layouts() {
+        // A version is either confirmed or a candidate, never both.
+        for layout in layouts().iter().chain(candidates()) {
+            assert_eq!(layout.bytes % 4, 0);
             assert!(versions.insert(layout.version));
             assert!((64..=64 * 1024).contains(&layout.bytes));
             for offset in [
@@ -462,6 +570,28 @@ mod tests {
         assert_eq!(frame.value(Kind::EdcAmps), Some(110.0));
         assert_eq!(frame.value(Kind::MemoryMhz), None);
         assert!(frame.metrics.iter().all(|m| m.value.is_finite()));
+    }
+
+    #[test]
+    fn a_table_is_long_enough_for_the_last_field_decoded_from_it() {
+        for (version, index, kind) in [
+            (0x540004, 540, Kind::L3Ccd2Celsius),
+            (0x1e0004, 178, Kind::MemoryMhz),
+            (0x370000, 0x72c / 4, Kind::VddpVolts),
+            (0x621202, 596, Kind::L3Ccd2Celsius),
+        ] {
+            let layout = layouts().iter().find(|l| l.version == version).unwrap();
+            let mut table = vec![f32::NAN; layout.bytes.div_ceil(4)];
+            let value = match kind {
+                Kind::VddpVolts => 0.9,
+                Kind::MemoryMhz => 1600.0,
+                _ => 50.0,
+            };
+            *table.get_mut(index).unwrap() = value;
+            let mut frame = CpuSensors::default();
+            decode(layout, &table, &mut frame, &[]);
+            assert_eq!(frame.value(kind), Some(value), "{version:x}");
+        }
     }
 
     #[test]

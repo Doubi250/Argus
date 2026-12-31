@@ -1,8 +1,11 @@
 //! Performance device rail layout, drag reorder, hide/restore, and host view shell.
 use super::super::super::*;
 use super::disk::disk_title;
-use super::{battery_state, duration, gb, gb_symbol, ghz, missing, npu_percent, rail};
+use super::{
+    battery_state, cpu_temperature, duration, gb, gb_symbol, ghz, missing, npu_percent, rail,
+};
 use crate::frontend::layout::{PERFORMANCE_DEVICE_PICKER, Side};
+use argus_view_logic::disk_health_sheet::disk_kind;
 use charts::{Line, RateScale, Scale};
 use gpui_kit::base::ElementExt;
 use gpui_kit::component::ActiveTheme;
@@ -14,6 +17,10 @@ pub(super) const ROW_PADDING: f32 = 8.;
 pub(super) const PREVIEW_WIDTH: f32 = 76.;
 pub(super) const PREVIEW_GAP: f32 = 10.;
 pub(super) const ROW_GAP: f32 = 4.;
+/// The text size of a row's lines under its title.
+const SMALL_TEXT: f32 = 12.;
+/// Space between wrapped CPU subtitle readings.
+const READING_GAP: f32 = 6.;
 pub(super) const SIDE_DEFAULT: f32 = 248.;
 pub(super) const SIDE_MIN: f32 = 200.;
 pub(super) const SIDE_MAX: f32 = 440.;
@@ -30,36 +37,82 @@ const CARD_HORIZONTAL_PADDING: f32 = 40.;
 /// captions inside the frames: `@container perf (max-height: 640px)`.
 const SHORT_CARD: f32 = 640.;
 
-/// The selection marker follows the actual wrapped names, including when
-/// the rail is resized or the user changes the base font size. `lines` is
-/// how many lines of small text go under the name: its readings, and a
-/// GPU's or adapter's model above them.
+/// A row's height: its title and, under it, the device's name, both wrapped
+/// to `width`, then one line of readings. The selection marker follows these
+/// heights, including when the rail is resized or the user changes the base
+/// font size.
 pub(super) fn row_height(
     title: &str,
-    lines: usize,
+    model: Option<&str>,
+    readings: Option<&[String]>,
+    width: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Pixels {
+    let line = text_line_height(theme::font(SMALL_TEXT), window);
+    let readings = readings.map_or(line, |parts| wrapped_parts_height(parts, width, window, cx));
+    let title = wrapped_height(title, 13., theme::LABEL_WEIGHT, width, window, cx);
+    let model = model.map_or(px(0.), |model| {
+        wrapped_height(model, SMALL_TEXT, FontWeight::NORMAL, width, window, cx)
+    });
+    px(ROW_HEIGHT).max(title + model + readings + px(2. * ROW_PADDING + 2.))
+}
+
+/// Height of atomic reading tokens wrapped with `READING_GAP` spacing.
+/// Uncached so live telemetry values never grow `HEIGHTS`.
+fn wrapped_parts_height(parts: &[String], width: Pixels, window: &Window, cx: &App) -> Pixels {
+    let size = theme::font(SMALL_TEXT);
+    let line = text_line_height(size, window);
+    let gap = px(READING_GAP);
+    let mut lines = 1usize;
+    let mut used = px(0.);
+    for part in parts {
+        let run = theme::text_run(part, FontWeight::NORMAL, cx);
+        let part_width = window
+            .text_system()
+            .shape_line(SharedString::from(part.clone()), size, &[run], None)
+            .width
+            .ceil();
+        if used > px(0.) && used + gap + part_width > width {
+            lines += 1;
+            used = part_width;
+        } else if used > px(0.) {
+            used += gap + part_width;
+        } else {
+            used = part_width;
+        }
+    }
+    line * lines as f32
+}
+
+fn text_line_height(size: Pixels, window: &Window) -> Pixels {
+    window.pixel_snap(theme::line_height().to_pixels(size.into(), window.rem_size()))
+}
+
+/// The height of `text` wrapped to `width`, at `size` in the theme's 13 px
+/// base. Kept across frames: the list asks for every row on each of them.
+fn wrapped_height(
+    text: &str,
+    size: f32,
+    weight: FontWeight,
     width: Pixels,
     window: &Window,
     cx: &App,
 ) -> Pixels {
     type StyleSig = (u32, u32, u32, SharedString);
-    type HeightCache = (Option<StyleSig>, HashMap<u32, HashMap<String, Pixels>>);
+    /// The width and the text size, as bits.
+    type Measure = (u32, u32);
+    type HeightCache = (Option<StyleSig>, HashMap<Measure, HashMap<String, Pixels>>);
     thread_local! {
         static HEIGHTS: RefCell<HeightCache> = RefCell::new((None, HashMap::new()));
     }
-    let size = theme::font(13.);
     let sig = (
-        f32::from(size).to_bits(),
+        f32::from(theme::font(13.)).to_bits(),
         f32::from(window.rem_size()).to_bits(),
         window.scale_factor().to_bits(),
         cx.theme().font_family.clone(),
     );
-    let width_bits = f32::from(width).to_bits();
-    let line_height = |size: Pixels| {
-        window.pixel_snap(theme::line_height().to_pixels(size.into(), window.rem_size()))
-    };
-    let below = line_height(theme::font(12.)) * lines as f32;
-    // The cache holds the name's height; the lines under it come after.
-    let row = |height: Pixels| px(ROW_HEIGHT).max(height + below + px(2. * ROW_PADDING + 2.));
+    let measure = (f32::from(width).to_bits(), size.to_bits());
     if let Some(cached) = HEIGHTS.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.0.as_ref() != Some(&sig) {
@@ -68,20 +121,20 @@ pub(super) fn row_height(
         }
         cache
             .1
-            .get(&width_bits)
-            .and_then(|by_title| by_title.get(title).copied())
+            .get(&measure)
+            .and_then(|by_text| by_text.get(text).copied())
     }) {
-        return row(cached);
+        return cached;
     }
-    let title_line = line_height(size);
-    let run = theme::text_run(title, theme::LABEL_WEIGHT, cx);
+    let size = theme::font(size);
+    let line = text_line_height(size, window);
+    let run = theme::text_run(text, weight, cx);
     let height = window
         .text_system()
-        .shape_text(title.to_owned().into(), size, &[run], Some(width), None)
-        .map_or(title_line, |lines| {
-            lines.iter().map(|line| line.size(title_line).height).sum()
+        .shape_text(text.to_owned().into(), size, &[run], Some(width), None)
+        .map_or(line, |lines| {
+            lines.iter().map(|shaped| shaped.size(line).height).sum()
         });
-    let result = height;
     HEIGHTS.with(|cache| {
         let mut cache = cache.borrow_mut();
         let total: usize = cache.1.values().map(HashMap::len).sum();
@@ -90,11 +143,11 @@ pub(super) fn row_height(
         }
         cache
             .1
-            .entry(width_bits)
+            .entry(measure)
             .or_default()
-            .insert(title.to_owned(), result);
+            .insert(text.to_owned(), height);
     });
-    row(result)
+    height
 }
 
 #[derive(Clone)]
@@ -105,7 +158,7 @@ pub(in crate::frontend::pages::performance) struct Device {
     pub(in crate::frontend::pages::performance) color: Hsla,
     pub(in crate::frontend::pages::performance) kind: &'static str,
     pub(in crate::frontend::pages::performance) index: usize,
-    /// What the device is remembered by once hidden from the list (`rail::stable_key`).
+    /// What the device is remembered by once hidden from the list (`rail::disk_key` and the like).
     pub(in crate::frontend::pages::performance) stable: String,
     /// A disk's number and first drive letter, which the list can order disks by.
     pub(in crate::frontend::pages::performance) disk: Option<(u64, Option<String>)>,
@@ -827,6 +880,7 @@ impl Desktop {
     fn side_width(&self, page: f32) -> f32 {
         self.perf
             .sidebar_width
+            .value
             .min(SIDE_MAX)
             .min(page / 2.)
             .max(SIDE_MIN)
@@ -834,11 +888,7 @@ impl Desktop {
     }
 
     fn page_width(&self, window: &Window) -> f32 {
-        let navigation = if self.navigation_at_top(window) {
-            0.
-        } else {
-            self.visible_side_nav_width(window) + if self.nav.nav_expanded { 8. } else { 0. }
-        };
+        let navigation = self.chart_nav_width(window);
         f32::from(window.viewport_size().width) - navigation - 2. * PAGE_GAP
     }
 
@@ -873,6 +923,20 @@ impl Desktop {
         (page - side - chrome).max(0.)
     }
 
+    fn cpu_sub_parts(&self) -> Option<Vec<String>> {
+        let snapshot = self.snapshot.as_deref()?;
+        let hw = &snapshot.hardware;
+        let sys = &snapshot.system;
+        let mut parts = vec![format!("{}%", f64::from(sys.cpu).round())];
+        if let Some(mhz) = hw.cpu_mhz.map(f64::from).filter(|v| *v > 0.) {
+            parts.push(ghz(mhz));
+        }
+        if let Some(celsius) = cpu_temperature(hw) {
+            parts.push(format!("{} °C", celsius.round()));
+        }
+        Some(parts)
+    }
+
     fn device_sub(&self, device: &Device) -> String {
         let Some(snapshot) = self.snapshot.as_deref() else {
             return device.model.clone();
@@ -880,13 +944,9 @@ impl Desktop {
         let hw = &snapshot.hardware;
         let sys = &snapshot.system;
         match device.kind {
-            "cpu" => {
-                let load = format!("{}%", f64::from(sys.cpu).round());
-                match hw.cpu_mhz.map(f64::from).filter(|v| *v > 0.) {
-                    Some(mhz) => format!("{load}  {}", ghz(mhz)),
-                    None => load,
-                }
-            }
+            "cpu" => self
+                .cpu_sub_parts()
+                .map_or_else(|| device.model.clone(), |parts| parts.join("  ")),
             "memory" => tr!(
                 "performance.memory.sub",
                 used = gb(sys.mem_used as f64),
@@ -903,7 +963,7 @@ impl Desktop {
                         .map(|v| format!("{}%", f64::from(v).round()))
                         .unwrap_or_else(missing),
                 ];
-                let kind = super::disk::disk_kind(&disk.info);
+                let kind = disk_kind(&disk.info);
                 if !kind.is_empty() {
                     parts.insert(0, kind);
                 }
@@ -932,7 +992,7 @@ impl Desktop {
                     parts.push(format!("{} °C", celsius.round()));
                 }
                 if let Some(power) = gpu.board_power.map(f64::from) {
-                    parts.push(format!("{} W", charts::watts(power)));
+                    parts.push(format!("{} W", units::watts(power)));
                 }
                 parts.join("  ")
             }
@@ -1014,6 +1074,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.perf.sidebar_width.advance(window, cx);
         // A device hidden from the list collapses, and one shown again
         // returns, while the rows below glide to their places (`rail`).
         let rail =
@@ -1024,10 +1085,28 @@ impl Desktop {
         if rail.read(cx).drag.is_some() && !cx.has_active_drag() {
             self.finish_device_drag(&rail, animate, cx);
         }
-        let device_list = window
-            .use_keyed_state("devices-scroll", cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
+        let scroll = window.use_keyed_state("devices-scroll", cx, |_, _| {
+            (
+                ScrollHandle::new(),
+                Cell::new(px(0.)),
+                Rc::new(Cell::new(None)),
+            )
+        });
+        let (device_list, previous, opened) = scroll.read(cx);
+        let device_list = device_list.clone();
+        let opened = opened.clone();
+        let offset = device_list.offset().y;
+        // GPUI cancels pending tooltips on scroll. Drop an open card
+        // immediately too, without its 500 ms grace period over a new row.
+        let scrolled = previous.replace(offset) != offset;
+        // The transparent gap to a card counts as part of its hover area.
+        // Retire older cards when another opens so they cannot reappear
+        // as the pointer travels back up the list. Restore builders next frame.
+        let newest = opened.take();
+        let show_apps = self.prefs.get("deviceAppsOnHover", false);
+        if show_apps && (scrolled || newest.is_some()) {
+            window.request_animation_frame();
+        }
         // A wheel scrolls the list under a dragged row without moving the
         // pointer: the row keeps to the pointer and the order follows.
         if rail.read(cx).drag.is_some() {
@@ -1073,14 +1152,19 @@ impl Desktop {
                 now,
             )
         });
+        let cpu_parts = self.cpu_sub_parts();
         let heights: Vec<_> = devices
             .iter()
             .zip(&presence)
             .map(|(device, presence)| {
                 if *presence > 0. {
+                    let readings = (device.kind == "cpu")
+                        .then_some(cpu_parts.as_deref())
+                        .flatten();
                     row_height(
                         &device.title,
-                        1 + usize::from(Self::shown_model(device, &nameless).is_some()),
+                        Self::shown_model(device, &nameless),
+                        readings,
                         title_width,
                         window,
                         cx,
@@ -1262,25 +1346,44 @@ impl Desktop {
                         .font_weight(theme::LABEL_WEIGHT)
                         .child(device.title.clone()),
                 )
+                // A name too long for the row wraps (`row_height`): the end
+                // of it is often what tells two devices apart.
                 .children(Self::shown_model(device, &nameless).map(|model| {
                     div()
-                        .text_size(theme::font(12.))
+                        .text_size(theme::font(SMALL_TEXT))
                         .text_color(p.muted)
-                        .truncate()
                         .child(model.to_owned())
                 }))
                 .child(
-                    div()
-                        .text_size(theme::font(12.))
-                        .text_color(p.muted)
-                        .truncate()
-                        // Collapse runs of whitespace in the device subtitle.
-                        .child(
-                            self.device_sub(device)
-                                .split_whitespace()
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                        ),
+                    if device.kind == "cpu"
+                        && let Some(parts) = cpu_parts.as_ref()
+                    {
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(px(READING_GAP))
+                            .text_size(theme::font(SMALL_TEXT))
+                            .text_color(p.muted)
+                            .children(
+                                parts
+                                    .iter()
+                                    .map(|part| div().whitespace_nowrap().child(part.clone())),
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .text_size(theme::font(SMALL_TEXT))
+                            .text_color(p.muted)
+                            .truncate()
+                            // Collapse runs of whitespace in the device subtitle.
+                            .child(
+                                self.device_sub(device)
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" "),
+                            )
+                            .into_any_element()
+                    },
                 );
             let preview = div()
                 .w(px(PREVIEW_WIDTH))
@@ -1335,6 +1438,10 @@ impl Desktop {
                         .accessibility_label(device.title.clone()),
                     p,
                     height,
+                )
+                .when(
+                    show_apps && !scrolled && newest.as_ref().is_none_or(|id| id == &device.id),
+                    |row| device.with_app_card(row, &device_list, &opened, cx),
                 )
                 .when(!current, |row| row.hover(move |style| style.bg(p.hover)))
                 .on_click(cx.listener({
@@ -1424,6 +1531,7 @@ impl Desktop {
         });
         let (previous_id, previous_index, mut direction, mut started) = arrival.read(cx).clone();
         let current_id = selected.as_ref().map(|d| d.id.clone()).unwrap_or_default();
+        let cpu_details = current_id == "cpu" && self.perf.cpu_page == DevicePage::Details;
         if previous_id != current_id {
             if !previous_id.is_empty() {
                 direction = (selected_index as f32 - previous_index as f32).signum();
@@ -1514,15 +1622,16 @@ impl Desktop {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    let start = this.side_width(this.page_width(window));
                     if event.click_count >= 2 {
-                        this.perf.sidebar_width = SIDE_DEFAULT;
+                        this.perf.sidebar_width = PanelSize::resetting(start, SIDE_DEFAULT, cx);
                         this.prefs.set("perfSideWidth", SIDE_DEFAULT);
                         this.nav.drag = None;
                     } else {
-                        let page = this.page_width(window);
-                        this.nav.drag =
-                            Some(("perf-sidebar".into(), event.position, this.side_width(page)));
+                        this.perf.sidebar_width.interrupt();
+                        this.nav.drag = Some(("perf-sidebar".into(), event.position, start));
                     }
+                    cx.stop_propagation();
                     cx.notify();
                 }),
             );
@@ -1539,6 +1648,8 @@ impl Desktop {
             .rounded(px(8.))
             .bg(p.layer)
             .overflow_y_scroll()
+            // A sideways gesture at the end of a sensor table stays on that axis.
+            .when(cpu_details, |card| card.restrict_scroll_to_axis())
             .flex()
             .flex_col()
             // Always reserve the scrollbar gutter so content width stays stable.

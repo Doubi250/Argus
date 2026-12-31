@@ -5,7 +5,9 @@ pub mod commands;
 pub mod config;
 pub mod desktop_identity;
 pub mod explorer;
+pub mod external_plugins;
 pub mod installer;
+pub mod installing;
 pub mod memory_release;
 pub mod plugins;
 pub mod ports;
@@ -16,3 +18,5 @@ pub mod sampler;
 pub mod settings;
 mod staging;
 pub mod tasks;
+#[cfg(test)]
+mod test_dir;

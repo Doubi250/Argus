@@ -18,11 +18,15 @@ export function textErrors(source, text, context = {}) {
   const markup = markupError(text);
   if (markup) errors.push(markup);
   for (const identifier of technicalLiterals(source)) {
-    if (!text.includes(identifier)) errors.push(`technical identifier changed or missing: ${identifier}`);
+    const present = identifier.startsWith("--")
+      ? text.match(SWITCH)?.includes(identifier)
+      : text.includes(identifier);
+    if (!present) errors.push(`technical identifier changed or missing: ${identifier}`);
   }
   return errors;
 }
 
+const SWITCH = /(?<![\w-])--[a-z][\w-]*/g;
 export function technicalLiterals(source) {
   const fixed = ["before.debugger", "Program Files\\Argus Privileged\\setup",
     "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\taskmgr.exe"];
@@ -30,12 +34,12 @@ export function technicalLiterals(source) {
     ...fixed.filter(value => source.includes(value)),
     ...[...source.matchAll(/\b(?:Debugger|UseFilter|null)\b/g)].map(m => m[0]),
     ...[...source.matchAll(/\b[\w.-]+\.(?:exe|dll|sys|json|log)\b/gi)].map(m => m[0]),
-    ...[...source.matchAll(/--[a-z][a-z-]*\b/g)].map(m => m[0]),
+    ...(source.match(SWITCH) ?? []),
   ]);
 }
 export function maySpellOne(locale) {
   // French and Brazilian Portuguese include zero; Russian includes 21, 31, etc. in category "one".
-  return ["en-US", "de-DE", "es-ES", "tr-TR", "ar-SA"].includes(locale);
+  return ["en-US", "de-DE", "es-ES", "it-IT", "tr-TR", "ar-SA"].includes(locale);
 }
 /** Forms whose text may spell the count out instead of keeping {count}. Arabic's zero and two cover exactly 0 and 2 ("عمليتان"). */
 export function maySpellCount(locale, form) {

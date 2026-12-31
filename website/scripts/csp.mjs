@@ -32,7 +32,8 @@ function policyForDocument(document) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self' data:",
-    "connect-src 'self'",
+    // Public repository figures come from the project API.
+    "connect-src 'self' https://api.argustask.com",
     "manifest-src 'self'",
     "form-action 'self'",
     "base-uri 'none'",

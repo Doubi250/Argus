@@ -214,6 +214,18 @@ impl Desktop {
                 label("settings.privilege.incompatible"),
                 Some(crate::help::Help::ServiceUpdate),
             )),
+            #[cfg(debug_assertions)]
+            Some(status)
+                if matches!(
+                    status.error,
+                    Some(argus_service::ServiceIssue::ClientMismatch)
+                ) =>
+            {
+                Some(CardError::new(
+                    label("settings.privilege.devClientMismatch"),
+                    Some(crate::help::Help::ServiceUpdate),
+                ))
+            }
             Some(status) => status.error.as_ref().map(|issue| {
                 CardError::new(
                     crate::errors::format_service_issue(issue),
@@ -337,7 +349,7 @@ impl Desktop {
                         controls.push(action(
                             self,
                             "update",
-                            "settings.privilege.update",
+                            service_update_key(status, app, cfg!(debug_assertions)),
                             ManageServiceAction::Update,
                             cx,
                         ));
@@ -366,6 +378,27 @@ impl Desktop {
         )
     }
 
+    /// Secondary button shown in portable-edition warnings to guide users to
+    /// the installer download page.
+    fn portable_installer_alt(&self) -> Option<(String, widgets::Handler)> {
+        self.portable().then(|| {
+            (
+                label("settings.portable.useInstaller"),
+                Rc::new(
+                    |this: &mut Desktop, window: &mut Window, cx: &mut Context<Desktop>| {
+                        this.request(
+                            crate::app_command::AppCommand::OpenDownloadPage,
+                            None,
+                            crate::app_command::RequestMeta::default(),
+                            window,
+                            cx,
+                        );
+                    },
+                ) as widgets::Handler,
+            )
+        })
+    }
+
     /// Installs, starts, updates, repairs or removes the service. Installing
     /// and removing ask first, and so does a repair: it authorizes this
     /// account anew, which is confirmed with what an installation grants.
@@ -378,7 +411,7 @@ impl Desktop {
         if self.overlay.busy.contains("privilege") {
             return;
         }
-        let (title, body, confirm) = match action {
+        let (title, mut body, confirm) = match action {
             argus_service::ManageServiceAction::Install => (
                 label("settings.privilege.install.title"),
                 label("settings.privilege.install.body"),
@@ -405,11 +438,18 @@ impl Desktop {
                 return;
             }
         };
+        let alt = if action == argus_service::ManageServiceAction::Install && self.portable() {
+            body.push_str("\n\n");
+            body.push_str(&label("settings.privilege.install.portableWarning"));
+            self.portable_installer_alt()
+        } else {
+            None
+        };
         let danger = action == argus_service::ManageServiceAction::Uninstall;
         let run = move |this: &mut Desktop, window: &mut Window, cx: &mut Context<Desktop>| {
             this.service_action(action, window, cx)
         };
-        self.ask(title, body, label(confirm), danger, run, window, cx);
+        self.ask_with_alt(title, body, label(confirm), danger, run, alt, window, cx);
     }
 
     /// Says once per run that the service is registered but damaged, with a
@@ -561,6 +601,9 @@ impl Desktop {
             view.runtime_error
                 .map(|(key, help)| CardError::new(label(key), Some(help)))
         });
+        // Open while the driver is prepared too: the page is where to turn
+        // when preparing it takes long or fails, and opening it waits on
+        // nothing being prepared.
         let driver = self
             .btn(
                 "sensor-driver",
@@ -568,7 +611,6 @@ impl Desktop {
                 Some("ExternalIcon"),
                 Tone::Plain,
             )
-            .inert(busy)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.request(
                     crate::app_command::AppCommand::OpenSensorDriverPage,
@@ -597,7 +639,9 @@ impl Desktop {
                     None,
                     Tone::Plain,
                 )
-                .inert(busy)
+                // Preparing can take minutes: dimmed, it does not look
+                // as if it could be clicked meanwhile.
+                .inert_dimmed(busy)
                 .on_click(cx.listener(|this, _, window, cx| this.set_sensors(true, window, cx)));
             controls.push(if self.options.test {
                 div()
@@ -682,6 +726,20 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.portable() && enabled && !self.held.settings.kernel_sensors {
+            let alt = self.portable_installer_alt();
+            self.ask_with_alt(
+                label("settings.sensors.portableConfirm.title"),
+                label("settings.sensors.portableConfirm.body"),
+                label("settings.sensors.portableConfirm.confirm"),
+                false,
+                |this, window, cx| this.request_sensors(true, false, window, cx),
+                alt,
+                window,
+                cx,
+            );
+            return;
+        }
         self.request_sensors(enabled, false, window, cx);
     }
 
@@ -889,12 +947,21 @@ impl Desktop {
             this.task_manager_action(action, window, cx)
         };
         if enable {
-            self.ask(
+            let mut body = label("settings.taskManager.confirm.body");
+            let alt = if self.portable() {
+                body.push_str("\n\n");
+                body.push_str(&label("settings.taskManager.confirm.portableWarning"));
+                self.portable_installer_alt()
+            } else {
+                None
+            };
+            self.ask_with_alt(
                 label("settings.taskManager.confirm.title"),
-                label("settings.taskManager.confirm.body"),
+                body,
                 label("settings.taskManager.enable"),
                 false,
                 run,
+                alt,
                 window,
                 cx,
             );
@@ -1092,6 +1159,36 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.overlay.busy.contains("administrator") {
+            return;
+        }
+        if self.portable() && enabled && !repair {
+            let alt = self.portable_installer_alt();
+            self.ask_with_alt(
+                label("settings.administrator.portableConfirm.title"),
+                label("settings.administrator.portableConfirm.body"),
+                label("settings.administrator.portableConfirm.confirm"),
+                false,
+                move |this, window, cx| {
+                    this.apply_set_administrator(true, false, onboarding, window, cx);
+                },
+                alt,
+                window,
+                cx,
+            );
+            return;
+        }
+        self.apply_set_administrator(enabled, repair, onboarding, window, cx);
+    }
+
+    fn apply_set_administrator(
+        &mut self,
+        enabled: bool,
+        repair: bool,
+        onboarding: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.overlay.busy.contains("administrator") || self.options.fixture.is_some() {
             return;
         }
@@ -1109,6 +1206,25 @@ impl Desktop {
             cx,
         );
         cx.notify();
+    }
+}
+
+/// A connected development service may deliberately keep running its
+/// earlier build while the UI is rebuilt in the same watcher session.
+fn service_update_key(
+    status: &argus_service::ServiceStatus,
+    app: &str,
+    development: bool,
+) -> &'static str {
+    if development
+        && !app.is_empty()
+        && status.version.as_deref() == Some(app)
+        && !status.incompatible
+        && service_connected(status)
+    {
+        "settings.privilege.manualUpdate"
+    } else {
+        "settings.privilege.update"
     }
 }
 
@@ -1158,11 +1274,32 @@ fn stopped(scm: Option<ServiceState>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        AdministratorView, SensorsView, administrator_view, sensors_view, stopped, uninstall_lead,
+        AdministratorView, SensorsView, administrator_view, sensors_view, service_update_key,
+        stopped, uninstall_lead,
     };
     use crate::help::Help;
     use argus_core::hardware::SensorState;
     use argus_service::ServiceState;
+
+    #[test]
+    fn only_a_connected_matching_development_service_has_an_optional_update() {
+        let mut status = argus_service::ServiceStatus::default();
+        status.state = ServiceState::Running;
+        status.authorized = true;
+        status.version = Some("1.0.0".into());
+        let update = "settings.privilege.update";
+        assert_eq!(
+            service_update_key(&status, "1.0.0", true),
+            "settings.privilege.manualUpdate"
+        );
+        assert_eq!(service_update_key(&status, "1.0.0", false), update);
+        assert_eq!(service_update_key(&status, "1.0.1", true), update);
+        status.incompatible = true;
+        assert_eq!(service_update_key(&status, "1.0.0", true), update);
+        status.incompatible = false;
+        status.error = Some(argus_service::ServiceIssue::ClientMismatch);
+        assert_eq!(service_update_key(&status, "1.0.0", true), update);
+    }
 
     #[test]
     fn the_removal_says_what_becomes_of_the_task_manager_entry() {

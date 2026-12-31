@@ -279,7 +279,7 @@ impl Flyout {
             // Shown at once in its new order, before the settings come back.
             arrange_panel(&mut self.monitor.kinds, &lift);
             let choice = if lift.list == KIND_LIST {
-                TaskbarChoice::Kinds(keys)
+                TaskbarChoice::Kinds(keys, Some(lift.key))
             } else if lift.list == chip_list("plugins") {
                 TaskbarChoice::External(keys)
             } else {
@@ -395,7 +395,11 @@ impl Flyout {
                             ("monitor-display", index),
                             name.clone(),
                             Ask::Taskbar(TaskbarChoice::Display(key.clone())),
-                            if current { p.control_checked } else { p.hover },
+                            if current {
+                                gpui_kit::gpui::transparent_black()
+                            } else {
+                                p.hover
+                            },
                             cx,
                         )
                         .role(Role::RadioButton)
@@ -404,13 +408,14 @@ impl Flyout {
                         } else {
                             Toggled::False
                         })
+                        .relative()
                         .h(px(24.))
                         .px(px(8.))
                         .flex()
                         .items_center()
                         .text_size(theme::font(12.))
                         .text_color(if current { p.ink } else { p.muted })
-                        .when(current, |tab| tab.bg(p.control_checked))
+                        .when(current, |tab| tab.child(widgets::segment_face(p)))
                         .child(div().max_w(px(140.)).truncate().child(name.clone()))
                     }),
             )
@@ -418,8 +423,10 @@ impl Flyout {
 
     /// The device tab of `kind` shown.
     fn tab(&self, kind: &PanelKind) -> usize {
-        let last = kind.devices.len().saturating_sub(1);
-        self.tabs.get(kind.key).copied().unwrap_or(0).min(last)
+        self.tabs
+            .get(kind.key)
+            .and_then(|key| kind.devices.iter().position(|device| &device.device == key))
+            .unwrap_or(0)
     }
 
     /// A kind of reading: its name in its device's colour, to drag it by,
@@ -463,6 +470,7 @@ impl Flyout {
                 .children(kind.devices.iter().enumerate().map(|(tab, device)| {
                     let key = kind.key;
                     let current = tab == at;
+                    let device_key = device.device.clone();
                     let tip = device.tip.clone();
                     div()
                         .id(("monitor-tab", id * 64 + tab))
@@ -481,7 +489,7 @@ impl Flyout {
                         .items_center()
                         .text_size(theme::font(12.))
                         .text_color(if current { p.ink } else { p.muted })
-                        .when(current, |tab| tab.bg(p.control_checked))
+                        .when(current, |tab| tab.child(widgets::segment_face(p)))
                         .when(!current, |tab| tab.hover(move |s| s.bg(p.hover)))
                         .child(div().max_w(px(120.)).truncate().child(device.tab.clone()))
                         .when(device.chosen, |tab| {
@@ -496,7 +504,7 @@ impl Flyout {
                             )
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.tabs.insert(key, tab);
+                            this.tabs.insert(key, device_key.clone());
                             cx.notify();
                         }))
                         .when(!tip.is_empty(), |tab| {
@@ -609,6 +617,7 @@ impl Flyout {
                 .children(kind.devices.iter().enumerate().map(|(tab, device)| {
                     let current = tab == at;
                     div()
+                        .relative()
                         .h(px(22.))
                         .px(px(8.))
                         .rounded(px(4.))
@@ -616,7 +625,7 @@ impl Flyout {
                         .items_center()
                         .text_size(theme::font(12.))
                         .text_color(if current { p.ink } else { p.muted })
-                        .when(current, |tab| tab.bg(p.control_checked))
+                        .when(current, |tab| tab.child(widgets::segment_face(p)))
                         .child(div().max_w(px(120.)).truncate().child(device.tab.clone()))
                 }))
         });
@@ -794,9 +803,12 @@ impl Names {
         // The names take the panel's text size; the others follow it.
         let size = theme::font(13.);
         let mut key = std::hash::DefaultHasher::new();
-        argus_core::i18n::locale().tag().hash(&mut key);
+        argus_core::i18n::shown_tag().hash(&mut key);
         f32::from(size).to_bits().hash(&mut key);
         cx.theme().font_family.hash(&mut key);
+        for kind in kinds {
+            kind.title.hash(&mut key);
+        }
         for option in options() {
             (&option.text, option.cut).hash(&mut key);
         }
@@ -816,12 +828,9 @@ impl Names {
                 .layout_line(text, size, &[run], None)
                 .width
         };
-        let longest = KINDS
+        let longest = kinds
             .iter()
-            .map(|(kind, _)| {
-                let name = label(&format!("components.metrics.group.{kind}"));
-                width(&name, size, FontWeight::SEMIBOLD)
-            })
+            .map(|kind| width(&kind.title, size, FontWeight::SEMIBOLD))
             .fold(px(0.), Pixels::max);
         // A pixel more, as the layout rounds the column to device pixels.
         let column = (longest + px(KIND_DOT + KIND_DOT_GAP + 1.))

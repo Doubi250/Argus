@@ -1,8 +1,10 @@
 //! Project the two existing choices as a single taskbar tile. Keep both
 //! saved IDs so toggling one off also restores the other's own position.
+use super::{Gauge, magpie_quota};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use argus_core::monitors::{Metric, Reading};
+use argus_core::monitors::{Metric, MonitorGroup, Reading, TaskbarMonitor};
 use argus_core::plugins::{ExternalItem, PluginsSettings};
 use argus_core::tr;
 
@@ -16,6 +18,104 @@ fn is(reading: &Reading, id: &str) -> bool {
 
 pub fn route_enabled(settings: &PluginsSettings) -> bool {
     settings.enabled && settings.magpie.enabled && settings.magpie.show_route
+}
+
+/// A taskbar detail card sees only the saved members of its own group.
+pub fn members<'a>(monitor: &'a TaskbarMonitor, reading: &Reading) -> &'a [Reading] {
+    if monitor.groups.is_empty() {
+        return &monitor.metrics;
+    }
+    monitor
+        .groups
+        .iter()
+        .find(|group| group.readings.contains(reading))
+        .map_or(&[], |group| group.readings.as_slice())
+}
+
+/// A drawing and its matching group boundaries. The editor can expand a
+/// combined tile back to its individual, draggable selections.
+pub struct Projected<'a> {
+    pub monitor: Cow<'a, TaskbarMonitor>,
+    pub gauges: Vec<Gauge>,
+    joined: Vec<(Reading, Vec<Reading>)>,
+}
+
+impl Projected<'_> {
+    pub fn expand(&self, groups: &mut [MonitorGroup]) {
+        for group in groups {
+            for (key, members) in &self.joined {
+                if let Some(at) = group.readings.iter().position(|reading| reading == key) {
+                    group.readings.splice(at..=at, members.iter().cloned());
+                }
+            }
+        }
+    }
+}
+
+/// Project saved selections before measuring or drawing either the live bar
+/// or a preview. Automatic layout has a single scope, manual layout one per
+/// group. Aliases and the original selections stay in the saved monitor.
+pub fn project<'a>(
+    monitor: &'a TaskbarMonitor,
+    settings: &PluginsSettings,
+    items: &[ExternalItem],
+    gauges: impl FnOnce(&[Reading]) -> Vec<Gauge>,
+) -> Projected<'a> {
+    let mut joined = Vec::new();
+    if !monitor.metrics.iter().any(|r| {
+        r.metric == Metric::External
+            && r.device
+                .as_deref()
+                .is_some_and(|id| id.starts_with("magpie:"))
+    }) {
+        return Projected {
+            monitor: Cow::Borrowed(monitor),
+            gauges: gauges(&monitor.readings()),
+            joined,
+        };
+    }
+    let mut drawn = monitor.clone();
+    let show_today = settings.magpie.show_today_usage;
+    let routes = if route_enabled(settings) { items } else { &[] };
+    let mut project_pair = |selected: &mut Vec<Reading>| {
+        let pair = selected
+            .iter()
+            .filter(|r| is(r, TODAY) || is(r, ROUTE))
+            .cloned()
+            .collect::<Vec<_>>();
+        if pair.len() == 2 {
+            let key = if show_today { TODAY } else { ROUTE };
+            joined.push((Reading::of(Metric::External, Some(key.into())), pair));
+            label(selected, routes, &mut drawn.names);
+            *selected = readings(selected, show_today).cloned().collect();
+        }
+    };
+    if drawn.groups.is_empty() {
+        project_pair(&mut drawn.metrics);
+    } else {
+        for group in &mut drawn.groups {
+            project_pair(&mut group.readings);
+        }
+    }
+    let mut shown = gauges(&drawn.readings());
+    let mut quotas = |selected: &mut Vec<Reading>| {
+        for accounts in magpie_quota::combine(&mut shown, selected, items) {
+            selected.retain(|r| !accounts[1..].contains(r));
+            joined.push((accounts[0].clone(), accounts));
+        }
+    };
+    if drawn.groups.is_empty() {
+        quotas(&mut drawn.metrics);
+    } else {
+        for group in &mut drawn.groups {
+            quotas(&mut group.readings);
+        }
+    }
+    Projected {
+        monitor: Cow::Owned(drawn),
+        gauges: shown,
+        joined,
+    }
 }
 
 /// Keep the earlier slot, and today's key for clicks, hover and cut rows.
@@ -108,6 +208,78 @@ mod tests {
         .iter()
         .map(|key| Reading::parse(key).unwrap())
         .collect()
+    }
+
+    #[test]
+    fn the_editor_expands_an_automatic_tile_and_keeps_a_manual_split_after_restart() {
+        use crate::monitor_groups::{bar_groups, bar_shown, kept};
+        use crate::monitor_projection::gauges;
+        use argus_core::monitors::Thresholds;
+
+        let route = Reading::parse("external@magpie:route").unwrap();
+        let today = Reading::parse(TODAY_KEY).unwrap();
+        let cpu = Reading::from(Metric::Cpu);
+        let mut monitor = TaskbarMonitor {
+            metrics: vec![route.clone(), cpu.clone(), today.clone()],
+            names: [
+                (TODAY_KEY.into(), "Usage".into()),
+                (route.text(), "Routes".into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let items = [ExternalItem {
+            id: ROUTE.into(),
+            value: "3".into(),
+            details: vec![("test-route".into(), "3".into())],
+            ..Default::default()
+        }];
+        let settings = PluginsSettings::default();
+        let draw = |readings: &[Reading]| gauges(None, readings, false, &Thresholds::default());
+        let auto = project(&monitor, &settings, &items, draw);
+        let cells = bar_shown(&auto.gauges, None, &auto.monitor);
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].cells[0].key, TODAY_KEY);
+        assert_eq!(cells[0].cells[0].label, "Usage·3");
+        let mut editable = bar_groups(&auto.monitor, &auto.gauges);
+        auto.expand(&mut editable);
+        assert_eq!(&editable[0].readings[..2], [route.clone(), today.clone()]);
+        assert_eq!(monitor.metrics, [route.clone(), cpu.clone(), today.clone()]);
+
+        let split = vec![
+            MonitorGroup::new(route.text(), vec![route.clone(), cpu]),
+            MonitorGroup::new(TODAY_KEY, vec![today.clone()]),
+        ];
+        let saved = kept(split.clone(), &[], None, |_| split.clone());
+        assert_eq!(saved.groups, split);
+        monitor.set_groups(saved.groups);
+        let mut reloaded: TaskbarMonitor =
+            serde_json::from_slice(&serde_json::to_vec(&monitor).unwrap()).unwrap();
+        let mut metrics = reloaded.metrics.clone();
+        metrics.push(Reading::from(Metric::Memory));
+        reloaded.set_metrics(metrics);
+        let separate = project(&reloaded, &settings, &items, draw);
+        let cells = bar_shown(&separate.gauges, None, &separate.monitor);
+        assert_eq!(cells.len(), 4);
+        assert_eq!(cells[0].cells[0].key, route.text());
+        assert_eq!(cells[2].cells[0].key, TODAY_KEY);
+        assert_eq!(cells[2].cells[0].label, "Usage");
+        assert_ne!(cells[0].bunch, cells[2].bunch);
+        assert!(hover_rows(TODAY, members(&reloaded, &today), &items, true).is_none());
+
+        monitor.set_groups(vec![MonitorGroup::new("joined", monitor.metrics.clone())]);
+        let reloaded: TaskbarMonitor =
+            serde_json::from_slice(&serde_json::to_vec(&monitor).unwrap()).unwrap();
+        let joined = project(&reloaded, &settings, &items, draw);
+        let cells = bar_shown(&joined.gauges, None, &joined.monitor);
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].bunch, Some(0));
+        assert_eq!(cells[0].cells[0].label, "Usage·3");
+        assert_eq!(reloaded.names[TODAY_KEY], "Usage");
+        assert_eq!(
+            hover_rows(TODAY, members(&reloaded, &today), &items, true).unwrap(),
+            items[0].details
+        );
     }
 
     #[test]

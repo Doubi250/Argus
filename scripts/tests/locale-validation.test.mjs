@@ -22,7 +22,7 @@ test("native and desktop catalogs cannot define the same key", () => {
 });
 test("singular words cannot stand in for every French, Portuguese or Russian one count", () => {
   for (const locale of ["fr-FR", "pt-BR", "ru-RU", "ja-JP", "zh-CN"]) assert.equal(maySpellOne(locale), false);
-  for (const locale of ["en-US", "de-DE", "es-ES", "tr-TR", "ar-SA"]) assert.equal(maySpellOne(locale), true);
+  for (const locale of ["en-US", "de-DE", "es-ES", "it-IT", "tr-TR", "ar-SA"]) assert.equal(maySpellOne(locale), true);
 });
 test("Arabic may spell out the counts one, zero and two but no other form", () => {
   for (const form of ["zero", "one", "two"]) assert.equal(maySpellCount("ar-SA", form), true);
@@ -30,6 +30,15 @@ test("Arabic may spell out the counts one, zero and two but no other form", () =
   assert.equal(maySpellCount("en-US", "one"), true);
   assert.equal(maySpellCount("en-US", "other"), false);
   assert.equal(maySpellCount("ru-RU", "one"), false);
+});
+
+test("recovery switches must match whole options, even next to localized punctuation", () => {
+  const source = "Run --task-manager";
+  for (const changed of ["--task-manager-extra", "--task-manager2", "---task-manager", "--task-manager_backup"]) {
+    assert.deepEqual(textErrors(source, changed), ["technical identifier changed or missing: --task-manager"]);
+  }
+  assert.deepEqual(textErrors(source, "使用「--task-manager」。"), []);
+  assert.deepEqual(textErrors(source, "--task-manager-extra, --task-manager."), []);
 });
 
 test("recovery instructions preserve registry values, JSON literals, paths and switches", () => {

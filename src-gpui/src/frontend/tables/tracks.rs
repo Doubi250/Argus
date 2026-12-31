@@ -14,18 +14,25 @@ pub(super) enum ListEntries<'a> {
 
 pub(super) struct TableLayout<'a> {
     pub(super) available: Pixels,
+    pub(super) auto_pane: Pixels,
     pub(super) columns: &'a columns::Preferences,
-    pub(super) totals: HashMap<String, String>,
+    pub(super) totals: HashMap<String, totals::Total>,
     pub(super) bits: bool,
     pub(super) scope: (&'a str, &'a str),
     /// The process list the automatic column widths measure (`WidthRows`).
     pub(super) measured: Option<Arc<Vec<WidthRow>>>,
     /// Active leak annotations for rows not yet covered by `WidthRows`.
     pub(super) leaks: &'a Arc<crate::frontend::leaks::LeakAnnotations>,
+    /// The marks after process names that the settings show.
+    pub(super) marks: name_marks::Shown,
     /// A service or startup list as loaded, which its column widths
     /// measure, and the widths its columns were dragged to (`fills`).
     pub(super) entries: Option<ListEntries<'a>>,
     pub(super) list_widths: BTreeMap<String, f32>,
+    /// Whether the columns ease to the widths other `available` room gives
+    /// them, as when the details pane has gone. A window size takes effect
+    /// at once.
+    pub(super) eased: bool,
 }
 /// A column easing from one width to another.
 #[derive(Clone, Copy)]
@@ -133,14 +140,17 @@ impl NativeTable {
     ) -> bool {
         let TableLayout {
             available,
+            auto_pane,
             columns: preferences,
             totals,
             bits,
             scope,
             measured,
             leaks,
+            marks,
             entries,
             list_widths,
+            eased,
         } = layout;
         let rows_changed = !Arc::ptr_eq(&self.rows, &rows);
         let had_rows = !self.rows.is_empty();
@@ -150,10 +160,12 @@ impl NativeTable {
             .as_ref()
             .is_some_and(|measured| !Arc::ptr_eq(&self.measured, measured));
         let totals_changed = self.totals != totals;
-        let locale = argus_core::i18n::locale();
+        let language = argus_core::i18n::revision();
         let byte_unit = ByteUnit::current();
-        self.cell_values.configure(&rows, page, bits, leaks, cx);
+        self.cell_values
+            .configure(&rows, page, bits, leaks, marks, cx);
         if rows_changed || self.page != page {
+            self.group_view.app_widths = None;
             self.group_view.groups = Rc::new(if page == Page::Processes {
                 groups::groups(&rows)
             } else {
@@ -163,7 +175,23 @@ impl NativeTable {
         self.rows = rows;
         self.totals = totals;
         self.bits = bits;
+        // Keep conversions current even when a drag or scroll defers layout.
+        let assign_scales = |fields: &mut [Field]| {
+            for field in fields {
+                field.scale = self.totals.get(field.key).and_then(|total| total.scale);
+            }
+        };
+        if page == Page::Processes && preferences.resources != self.process_columns.resources {
+            self.cell_values.clear_values();
+            self.auto_widths.natural.retain(|key, _| {
+                columns::ProcessColumn::from_key(key).is_none_or(|column| {
+                    self.process_columns.resources.percentage(column)
+                        == preferences.resources.percentage(column)
+                })
+            });
+        }
         if self.page == page && !self.fields.is_empty() && cx.has_active_drag() {
+            assign_scales(&mut self.fields);
             return false;
         }
         let mut fields = if page == Page::Processes {
@@ -175,9 +203,10 @@ impl NativeTable {
         let font_epoch = theme::font_epoch();
         let same_layout = self.page == page
             && self.available == available
+            && self.auto_pane == auto_pane
             && self.font_size == font_size
             && self.font_epoch == font_epoch
-            && self.locale == locale
+            && self.language == language
             && self.byte_unit == byte_unit
             && self.scope.0 == scope.0
             && self.scope.1 == scope.1
@@ -201,19 +230,21 @@ impl NativeTable {
         if same_layout
             && (!contents || (!rows_changed && !totals_changed && !measured_changed) || gliding)
         {
+            assign_scales(&mut self.fields);
             return false;
         }
+        assign_scales(&mut fields);
         // A column whose contents or settings ask for another width eases
         // there; a new window size, text size or family, language or byte unit takes
         // effect at once, as do a list's first rows.
         let restyled = self.font_size != font_size
             || self.font_epoch != font_epoch
-            || self.locale != locale
+            || self.language != language
             || self.byte_unit != byte_unit;
         let animate = (page == Page::Processes || (fills(page) && had_rows))
             && self.page == page
             && !self.columns.is_empty()
-            && self.available == available
+            && (self.available == available || eased)
             && !restyled
             && !cx.reduce_motion();
         let shown: HashMap<&'static str, f32> = self
@@ -227,12 +258,14 @@ impl NativeTable {
         // them anew.
         if restyled {
             self.auto_widths.reset();
+            self.group_view.app_widths = None;
             self.fitted.clear();
         }
-        self.locale = locale;
+        self.language = language;
         self.byte_unit = byte_unit;
         self.scope = (scope.0.into(), scope.1.into());
         self.available = available;
+        self.auto_pane = auto_pane;
         self.font_size = font_size;
         self.font_epoch = font_epoch;
         self.process_columns = preferences.clone();
@@ -284,7 +317,11 @@ impl NativeTable {
                         })
                 })
                 .collect::<Vec<_>>();
-            let mut allocated = widths::allocate(&naturals, room);
+            let mut allocated = if preferences.full_width || auto_pane == px(0.) {
+                widths::allocate(&naturals, room)
+            } else {
+                widths::without_pane(&naturals, room, f32::from(auto_pane))
+            };
             // Full width: the name column takes the room the others leave,
             // unless it was dragged to a width of its own.
             if preferences.full_width && preferences.set_width("name").is_none() {
@@ -417,9 +454,8 @@ impl NativeTable {
         } else {
             self.width_glides.clear();
         }
-        // A list's last column spans the room the others leave: it has no
-        // edge to drag, and the others are dragged only as far wider as the
-        // columns can give way (`widths::fill`).
+        // The last column fills the remaining space and has no resize handle.
+        // list_layout sets the drag limits for the other columns.
         let list = fills(page).then(|| {
             let last = self
                 .list_shares
@@ -452,7 +488,7 @@ impl NativeTable {
                 // follow their contents.
                 let column = column
                     .width(width)
-                    .min_width(48.)
+                    .min_width(MIN_COLUMN_WIDTH)
                     .resizable(resizable)
                     .movable(page == Page::Processes && field.key != "name")
                     .paddings(Edges::all(px(0.)))
@@ -514,7 +550,7 @@ impl NativeTable {
     fn share(&self, field: &Field) -> widths::Share {
         let natural = self.auto_widths.natural.get(field.key).copied();
         match field.track {
-            Track::Fit(minimum, _) if matches!(field.kind, CellKind::Name | CellKind::Dim) => {
+            Track::Fit(minimum, _) if matches!(field.kind, CellKind::Name | CellKind::Text) => {
                 widths::Share::Text {
                     natural: natural.unwrap_or(widths::Natural::fixed(minimum)),
                     min: minimum,
@@ -534,10 +570,27 @@ impl NativeTable {
     /// The widths of a list's `fields` for the table's room
     /// (`widths::fill`), each column dragged to a width kept at it, and how
     /// far wider each can be dragged. `dragged` is a column being dragged,
-    /// at the width it has reached. A width kept from an earlier drag gives
-    /// way, as text does, when the room is short (a narrower window), down
-    /// to what the column takes before it is dragged.
+    /// at the width it has reached.
     fn list_layout(&self, fields: &[Field], dragged: Option<(&str, f32)>) -> (Vec<f32>, Vec<f32>) {
+        let room = f32::from(self.available) - ROW_INSET * 2. - CELL_PADDING;
+        let minimum = |share: &widths::Share| match *share {
+            widths::Share::Text { min, .. } | widths::Share::Fill { min, .. } => min,
+            widths::Share::Fixed(width) => width,
+        };
+        // Only the automatic widths decide whether Startup needs scrolling.
+        // A saved width or the drag itself must not turn a fitting table into one that scrolls.
+        let overflow =
+            self.page == Page::Startup && self.list_shares.iter().map(minimum).sum::<f32>() > room;
+        let limit = |field: &Field| {
+            if field.kind == CellKind::Name {
+                // Keep at least one minimum-width column beside the pinned name.
+                (room - MIN_COLUMN_WIDTH)
+                    .floor()
+                    .clamp(MIN_COLUMN_WIDTH, MAX_LIST_WIDTH)
+            } else {
+                MAX_LIST_WIDTH
+            }
+        };
         let shares = fields
             .iter()
             .zip(&self.list_shares)
@@ -545,23 +598,25 @@ impl NativeTable {
                 (widths::Share::Fill { .. }, _) => *share,
                 (_, Some((key, width))) if key == field.key => widths::Share::Fixed(width),
                 (share, _) => match self.list_widths.get(field.key) {
+                    Some(&width) if overflow => widths::Share::Fixed(width.min(limit(field))),
                     Some(&width) => widths::Share::Text {
                         natural: widths::Natural::fixed(width),
-                        min: width.min(match share {
-                            widths::Share::Text { min, .. } => min,
-                            widths::Share::Fixed(width) => width,
-                            widths::Share::Fill { min, .. } => min,
-                        }),
+                        min: width.min(minimum(&share)),
                         set: true,
                     },
                     None => share,
                 },
             })
             .collect::<Vec<_>>();
-        widths::fill(
-            &shares,
-            f32::from(self.available) - ROW_INSET * 2. - CELL_PADDING,
-        )
+        let (widths, mut reach) = widths::fill(&shares, room);
+        if overflow {
+            for (index, field) in fields.iter().take(shares.len()).enumerate() {
+                if !matches!(shares[index], widths::Share::Fill { .. }) {
+                    reach[index] = (limit(field) - widths[index]).max(0.);
+                }
+            }
+        }
+        (widths, reach)
     }
     /// A list column's edge being dragged (the table's width for it has
     /// moved off the column's): the columns share the room as they will once
@@ -666,7 +721,9 @@ impl Desktop {
         let mut widths: BTreeMap<String, f32> = self
             .prefs
             .get(&list_widths_preference(page), BTreeMap::new());
-        widths.retain(|_, width| width.is_finite() && (48. ..=1200.).contains(width));
+        widths.retain(|_, width| {
+            width.is_finite() && (MIN_COLUMN_WIDTH..=MAX_LIST_WIDTH).contains(width)
+        });
         widths
     }
     /// List column `key` follows its contents again, as before it was dragged.
@@ -731,10 +788,22 @@ impl Desktop {
         // The groups, the headings held at the top and the name beside the scrollbar.
         let groups = table.map(|table| {
             let delegate = table.read(cx).delegate();
-            delegate.group_view.diagnostics(&delegate.rows)
+            delegate.group_diagnostics(cx)
+        });
+        // The figures the header draws above the labels of the columns it shows.
+        let totals = table.map(|table| {
+            let delegate = table.read(cx).delegate();
+            delegate
+                .fields
+                .iter()
+                .filter_map(|field| {
+                    let total = delegate.totals.get(field.key)?;
+                    Some((field.key.to_string(), json!(total.full_text())))
+                })
+                .collect::<serde_json::Map<_, _>>()
         });
         json!({"page":page,"listWidths":self.list_widths(page),
-            "preferences":columns::Preferences::load(&self.prefs),"visible":visible,"anchors":anchors,
+            "preferences":columns::Preferences::load(&self.prefs),"totals":totals,"visible":visible,"anchors":anchors,
             "scroll":scroll,"sort":{"key":self.sort_report().0,"desc":self.sort_report().1},"groups":groups,
             "popup":self.overlay.popup.is_some(),"modal":self.overlay.modal.as_ref().filter(|modal|modal.kind == dialogs::ModalKind::Columns).map(|modal|&modal.args)})
     }

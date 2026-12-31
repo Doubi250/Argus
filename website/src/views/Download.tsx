@@ -1,14 +1,15 @@
 import { copyFor, localize } from "@/lib/site-i18n";
 import type { CSSProperties } from "react";
 import { longDate, releaseSummary } from "@/components/home/Releases";
-import { CopyButton } from "@/components/site/CopyButton";
-import { DownloadButton } from "@/components/site/DownloadButton";
+import { PackageLinks } from "@/components/site/PackageLinks";
 import { Icon, type IconName } from "@/components/site/Icon";
 import { SiteFrame } from "@/components/site/SiteFrame";
 import { SiteLink } from "@/components/site/SiteLink";
+import { SourceNotice } from "@/components/site/SourceNotice";
 import { pageMetadata } from "@/lib/page";
 import { languageInfo } from "@/lib/languages";
-import { changelogLanguage, downloadOrigin, localized, mebibytes, repo, site, softwareSchema, text, type Language } from "@/lib/site";
+import { changelogLanguage, downloadOrigin, localized, repo, site, softwareSchema, text, type Language } from "@/lib/site";
+import { isHighlight } from "@/lib/release-kinds";
 
 const title = (lang: Language) => (localize(lang, lang !== "zh" ? "Download Argus for Windows" : "下载 Argus Windows 版"));
 const description = (lang: Language) =>
@@ -37,7 +38,6 @@ const copy = {
     notes: "更新内容",
     all: "完整更新日志",
     sums: "SHA256SUMS.txt",
-    checks: "校验与签名：",
     requirements: "系统要求",
     history: ["历史版本", "早期版本可在 GitHub 发布页下载。"],
     withdrawn: "已撤回",
@@ -60,7 +60,6 @@ const copy = {
     notes: "What's new",
     all: "Full changelog",
     sums: "SHA256SUMS.txt",
-    checks: "Checksums and signing:",
     requirements: "System requirements",
     history: ["Earlier releases", "Earlier versions are available on GitHub."],
     withdrawn: "Withdrawn",
@@ -74,7 +73,7 @@ export function Download({ lang }: { lang: Language }) {
     r = site.release;
   const notes = site.changelog[lang];
   const current = notes[0]?.version === r.version ? notes[0] : null;
-  const counted = current?.groups.filter((g) => g.kind === "feature" || g.kind === "fix" || g.kind === "performance") ?? [];
+  const counted = current?.groups.filter(isHighlight) ?? [];
   const packages: {
     file: typeof r.files.installer;
     arm64?: typeof r.files.installer;
@@ -139,6 +138,7 @@ export function Download({ lang }: { lang: Language }) {
               AGPL-3.0
             </li>
           </ul>
+          <SourceNotice lang={lang} />
         </header>
 
         <div className="packages">
@@ -159,47 +159,8 @@ export function Download({ lang }: { lang: Language }) {
                   </li>
                 ))}
               </ul>
-              <DownloadButton
-                primary={i === 0}
-                className="package-get"
-                href={pkg.file.url}
-                started={text[lang].started}
-                extra={<span className="package-size figures">{mebibytes(pkg.file.size)} MiB</span>}
-              >
-                {pkg.arm64 ? `${pkg.action} (x64)` : pkg.action}
-              </DownloadButton>
-              <div className="package-file">
-                <span className="figures">{pkg.file.name}</span>
-                <details data-disclose="">
-                  <summary>SHA-256</summary>
-                  <span className="package-hash">
-                    <code>{pkg.file.sha256}</code>
-                    <CopyButton text={pkg.file.sha256} label={t.copy} done={t.copied} />
-                  </span>
-                </details>
-              </div>
-              {pkg.arm64 && (
-                <>
-                  <DownloadButton
-                    className="package-get"
-                    href={pkg.arm64.url}
-                    started={text[lang].started}
-                    extra={<span className="package-size figures">{mebibytes(pkg.arm64.size)} MiB</span>}
-                  >
-                    {`${pkg.action} (ARM64)`}
-                  </DownloadButton>
-                  <div className="package-file">
-                    <span className="figures">{pkg.arm64.name}</span>
-                    <details data-disclose="">
-                      <summary>SHA-256</summary>
-                      <span className="package-hash">
-                        <code>{pkg.arm64.sha256}</code>
-                        <CopyButton text={pkg.arm64.sha256} label={t.copy} done={t.copied} />
-                      </span>
-                    </details>
-                  </div>
-                </>
-              )}
+              <PackageLinks x64={pkg.file} arm64={pkg.arm64} primary={i === 0}
+                action={pkg.action} started={text[lang].started} copy={t.copy} copied={t.copied} />
             </article>
           ))}
         </div>
@@ -260,12 +221,8 @@ export function Download({ lang }: { lang: Language }) {
               <h2>{t.requirements}</h2>
               <div dangerouslySetInnerHTML={{ __html: site.translations[lang].requirements }} />
             </section>
-            <p className="dl-fine">
-              {t.checks}
+            <p className="dl-fine" id="checksums">
               <a href={downloadOrigin + "/" + r.tag + "/SHA256SUMS.txt"}>{t.sums}</a>
-              <SiteLink lang={lang} href={localized(lang, "/signing/")}>
-                {text[lang].signing}
-              </SiteLink>
               <a href={repo}>{t.source}</a>
             </p>
           </div>

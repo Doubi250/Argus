@@ -79,15 +79,15 @@ Les durées sont des médianes sur un PC au repos, du clic (pour un démarrage �
 
 <table>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/processes-fr-dark.svg"><img src="../docs/images/features/processes-fr-light.svg" width="390" alt="La page Processus passe de l’affichage par application à l’arborescence, puis une recherche de code ne garde que Visual Studio Code et ses processus enfants"></picture><br><b>Processus</b> : affichage par application, arborescence ou liste ; rechercher, trier et terminer une arborescence entière. Arrêt ou changement de priorité groupé, choix des cœurs du CPU, inspection du processus (handles, modules, threads) et repérage des fuites de ressources.</td>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/performance-fr-dark.svg"><img src="../docs/images/features/performance-fr-light.svg" width="390" alt="La page Performances affiche l’utilisation, la vitesse, la température et la puissance du CPU, avec un graphique par cœur P et E"></picture><br><b>Performances</b> : charge par cœur, vitesse, température et puissance du CPU, débit réseau, ainsi que détails de la mémoire, des disques (SMART) et du GPU</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/processes-fr-dark.svg"><img src="../docs/images/features/processes-fr-light.svg" width="390" alt="La page Processus passe de l’affichage par application à l’arborescence, puis une recherche de code ne garde que Visual Studio Code et ses processus enfants"></picture><br><b>Processus</b> : affichage par application, arborescence, liste ou répartition. Combiner des champs de recherche, trier par nom d’utilisateur ou autre colonne et terminer une arborescence entière. Arrêt ou changement de priorité groupé, choix des cœurs du CPU et inspection du processus (handles, modules, threads). Des marques à côté du nom signalent les programmes 32 bits, non signés ou qui ne répondent pas, ainsi que les fuites de ressources.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/performance-fr-dark.svg"><img src="../docs/images/features/performance-fr-light.svg" width="390" alt="La page Performances affiche l’utilisation, la vitesse, la température et la puissance du CPU, avec un graphique par cœur P et E"></picture><br><b>Performances</b> : charge par cœur, vitesse, température et puissance du CPU, débit réseau, utilisation du NPU et détails de la mémoire, des disques (SMART) et du GPU</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/history-fr-dark.svg"><img src="../docs/images/features/history-fr-light.svg" width="390" alt="Sur la page Historique, la plage 3 jours est choisie dans la liste, puis deux périodes du graphique sont sélectionnées tour à tour ; les processus les plus chargés de chacune s’affichent dessous"></picture><br><b>Historique</b> : après le choix d’une plage, un clic sur un instant du graphique affiche les processus les plus chargés à ce moment-là</td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/files-fr-dark.svg"><img src="../docs/images/features/files-fr-light.svg" width="390" alt="Après le dépôt d’un classeur sur la fenêtre, une boîte de dialogue indique qu’Excel et l’Explorateur Windows l’utilisent, et l’un d’eux est terminé"></picture><br><b>Fichiers utilisés</b> : déposer un fichier ou un dossier sur la fenêtre affiche les processus qui l’utilisent</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/rules-fr-dark.svg"><img src="../docs/images/features/rules-fr-light.svg" width="390" alt="Un clic droit sur HandBrake règle sa priorité sur Basse, puis active le mode d’efficacité"></picture><br><b>Menu contextuel</b> : définir la priorité, activer le mode d’efficacité ou ajouter une règle appliquée à chaque démarrage</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/rules-fr-dark.svg"><img src="../docs/images/features/rules-fr-light.svg" width="390" alt="Un clic droit sur HandBrake règle sa priorité sur Basse, puis active le mode d’efficacité"></picture><br><b>Menu contextuel</b> : définir la priorité ou activer le mode d’efficacité. Les <a href="../docs-en/guide/settings/rules.md">règles des processus</a> appliquent les cœurs et les priorités du CPU, d’I/O et de la mémoire à chaque lancement</td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/ports-fr-dark.svg"><img src="../docs/images/features/ports-fr-light.svg" width="390" alt="Une recherche de 8080 dans la page Connexions trouve le processus à l’écoute sur ce port et celui qui y est connecté, puis la connexion est fermée"></picture><br><b>Connexions et ports</b> : trouver les connexions et leurs processus par port, et les fermer</td>
 </tr>
 <tr>
@@ -98,14 +98,14 @@ Les durées sont des médianes sur un PC au repos, du clic (pour un démarrage �
 <table>
 <tr>
 <td width="50%" valign="top"><b>Services et applications au démarrage</b><br>Démarrer, arrêter ou supprimer les services, modifier leur type de démarrage, activer, désactiver ou supprimer les applications au démarrage. La page Démarrage inclut les tâches planifiées hors système et permet de filtrer la liste par la colonne « Emplacement ».</td>
-<td width="50%" valign="top"><b>Zone de notification et moniteurs</b><br>L’icône de la zone de notification affiche l’utilisation du CPU en direct, les moniteurs de bureau et de barre des tâches gardent les mesures à l’écran ; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> affiche ou masque la fenêtre</td>
+<td width="50%" valign="top"><b>Zone de notification et moniteurs</b><br>L’icône de notification peut afficher le CPU, la mémoire, le GPU, la mémoire GPU, le temps d’activité du disque ou le NPU. Pour les moniteurs de bureau et de barre des tâches, faites glisser les mesures dans l’aperçu pour les grouper, puis changez le style, les graphiques, les couleurs et l’espacement. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> affiche ou masque la fenêtre</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><b>Remplacement du Gestionnaire des tâches</b><br>Peut <a href="../docs-en/architecture/task-manager.md">remplacer le Gestionnaire des tâches Windows</a> —documentation en anglais— et s’ouvrir avec <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd> ; lance de nouvelles tâches et redémarre l’Explorateur Windows. « Exécuter une nouvelle tâche » propose cinq options sous « Exécuter en tant que ».</td>
-<td width="50%" valign="top"><b>Aspect et langues</b><br>Arrière-plan Mica, couleur d’accentuation et thème clair ou sombre selon Windows ; 14 langues d’interface</td>
+<td width="50%" valign="top"><b>Aspect et langues</b><br>Arrière-plan Mica avec la couleur d’accentuation et le thème clair ou sombre de Windows. 15 langues intégrées et chargement d’<a href="../docs-en/guide/settings/language-plugins.md">extensions de langue</a> depuis un fichier.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Mises à jour intégrées</b><br>Canaux Stable et Bêta, téléchargement en arrière-plan et notes de version dans l’application</td>
+<td width="50%" valign="top"><b>Mises à jour intégrées</b><br>Canaux Stable et Bêta avec notes de version. Les téléchargements en arrière-plan peuvent reprendre et utiliser la sélection automatique de la source ou le miroir officiel uniquement.</td>
 <td width="50%" valign="top"><b>Autorisations et confidentialité</b><br>Tous les processus sont visibles avec des droits standard ; le service privilégié et le lancement administrateur sont facultatifs. Aucune télémétrie d’utilisation ni aucun rapport de plantage automatique (<a href="../PRIVACY.md#english">politique de confidentialité</a>, en anglais)</td>
 </tr>
 </table>
@@ -116,9 +116,20 @@ Les durées sont des médianes sur un PC au repos, du clic (pour un démarrage �
 
 ## 📦 Téléchargement
 
+> [!IMPORTANT]
+> Avec la v0.7.0 ou une version antérieure, téléchargez et exécutez manuellement [v0.9.2](https://github.com/Ray-lea/Argus/releases/tag/v0.9.2) avant de passer à la dernière version. Pour l’édition installée, terminez l’installation de la v0.9.2 et lancez-la une fois.
+
 La dernière version est disponible sur [GitHub Releases](https://github.com/Ray-lea/Argus/releases/latest) ou sur la [page officielle de téléchargement](https://argustask.com/fr/download/).
 
+[**argustask.com**](https://argustask.com/fr/) est le seul site officiel, sans autre domaine ni partenaire de distribution.
+
 Les différences entre la version installée et la version portable, la vérification des téléchargements et les mises à jour sont décrites dans [Installation et mises à jour](../docs-en/start/install.md), en anglais.
+
+## 🔒 Politique de confidentialité
+
+Argus traite localement les données sur les processus, le matériel, les connexions réseau et les ressources utilisées. Les paramètres, l’historique et les journaux de diagnostic restent sur l’appareil. Argus ne collecte aucune télémétrie d’utilisation, ne pratique pas de suivi publicitaire et n’envoie pas automatiquement de rapports de plantage.
+
+Le traitement des données lors des mises à jour, du téléchargement de pilotes, de l’utilisation de services externes et de l’envoi de commentaires est décrit dans la [politique de confidentialité](../PRIVACY.md#english) ([简体中文](../PRIVACY.md#简体中文)).
 
 <a id="system-requirements"></a>
 
@@ -137,13 +148,14 @@ Les versions de Windows vérifiées, les différences fonctionnelles et les auto
 | --- | --- |
 | Changer de page | <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>9</kbd> |
 | Page suivante / précédente | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> |
-| Rechercher dans la page actuelle | <kbd>Ctrl</kbd>+<kbd>F</kbd> |
-| Suspendre temporairement l’actualisation | Maintenir <kbd>Ctrl</kbd>, puis relâcher pour reprendre, sur les pages Processus et Performances |
+| Rechercher | <kbd>Ctrl</kbd>+<kbd>F</kbd> ou <kbd>/</kbd> |
+| Exécuter une nouvelle tâche | <kbd>Ctrl</kbd>+<kbd>N</kbd> (hors saisie de texte) |
+| Suspendre temporairement l’actualisation | Maintenez <kbd>Ctrl</kbd> sur la page Processus ou Performances. L’actualisation reprend au relâchement de la touche, sauf si vous l’avez suspendue manuellement. |
 | Ouvrir les détails | <kbd>Enter</kbd> |
-| Terminer une tâche | <kbd>Alt</kbd>+<kbd>E</kbd> ou <kbd>Delete</kbd> ; <kbd>Shift</kbd>+<kbd>Delete</kbd> ignore la confirmation |
-| Afficher ou masquer la fenêtre, globalement | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> |
+| Terminer une tâche | Sur la page Processus, appuyez sur <kbd>Alt</kbd>+<kbd>E</kbd> ou, si la liste a le focus, sur <kbd>Delete</kbd>. <kbd>Shift</kbd>+<kbd>Delete</kbd> permet de passer l’étape de confirmation. |
+| Afficher ou masquer la fenêtre, globalement | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> par défaut. Vous pouvez [modifier ou désactiver ce raccourci](../docs-en/guide/settings/shortcuts.md#global-shortcut) dans les paramètres. |
 
-La liste complète se trouve dans **Paramètres → Raccourcis clavier → Voir les raccourcis**. Le [guide d’utilisation](../docs-en/guide/README.md), en anglais, fournit d’autres explications.
+La liste complète se trouve dans **Paramètres → Raccourcis clavier → Voir les raccourcis**. Le [guide d’utilisation](../docs-en/guide/README.md#keyboard-controls), en anglais, fournit d’autres explications.
 
 <a id="documentation"></a>
 
@@ -159,13 +171,14 @@ La documentation détaillée est en anglais. La [documentation en ligne](https:/
 | [Architecture](../docs-en/architecture/README.md) | Couches du système, flux de données, technologies et responsabilités des modules |
 | [Conception](../docs-en/design/README.md) | Principes de conception, animations des graphiques, apparence et matériaux des fenêtres |
 | [Problèmes connus](../docs-en/known-issues.md) | Limites de la version actuelle |
+| [Fonctionnalités hors feuille de route](../docs-en/not-planned.md) | Propositions examinées et écartées par l’équipe |
 | [Journal des modifications](../changelog/fr-FR.md) | Détail des changements de chaque version |
 
 <a id="community"></a>
 
 ## 💬 Communauté
 
-[![GitHub Discussions](https://img.shields.io/badge/GitHub-Discussions-181717?logo=github&logoColor=white)](https://github.com/Ray-lea/Argus/discussions) [![Serveur Discord officiel](https://img.shields.io/badge/Discord-Argus-5865F2?logo=discord&logoColor=white)](https://discord.gg/DUJzvrTNDq) [![Groupe QQ 453803497](https://img.shields.io/badge/QQ-453803497-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/97YqJAQRNK) [![Chaîne Telegram @argustask](https://img.shields.io/badge/Telegram-%40argustask-26A5E4?logo=telegram&logoColor=white)](https://t.me/argustask)
+[![GitHub Discussions](https://img.shields.io/badge/GitHub-Discussions-181717?logo=github&logoColor=white)](https://github.com/Ray-lea/Argus/discussions) [![Serveur Discord officiel](https://img.shields.io/badge/Discord-Argus-5865F2?logo=discord&logoColor=white)](https://discord.gg/DUJzvrTNDq) [![Groupe QQ 1102367945](https://img.shields.io/badge/QQ-1102367945-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/vDZcqepGZU) [![Chaîne Telegram @argustask](https://img.shields.io/badge/Telegram-%40argustask-26A5E4?logo=telegram&logoColor=white)](https://t.me/argustask)
 
 Les questions d’utilisation peuvent être posées dans [GitHub Discussions](https://github.com/Ray-lea/Argus/discussions/categories/q-a). Le [serveur Discord officiel](https://discord.gg/DUJzvrTNDq) et le groupe QQ (de langue chinoise) permettent de signaler des problèmes, de proposer des fonctions et d’échanger avec d’autres utilisateurs. La chaîne Telegram publie les nouvelles versions et l’actualité du projet. Ces trois liens sont également accessibles dans Argus depuis **À propos** (**Rejoindre le serveur**, **Rejoindre le groupe QQ** et **Rejoindre la chaîne**).
 
@@ -176,7 +189,7 @@ Les questions d’utilisation peuvent être posées dans [GitHub Discussions](ht
 Prérequis :
 
 - Chaîne d’outils Rust `stable-x86_64-pc-windows-msvc` ou `stable-aarch64-pc-windows-msvc`, version 1.100.0 ou ultérieure.
-- Node.js 26.x à partir de 26.15.0, ou 24.x LTS à partir de 24.24.0, et pnpm 12.29.0.
+- Node.js 26.x à partir de 26.15.0, ou 24.x LTS à partir de 24.24.0, et pnpm 12.30.1.
 - Visual Studio Build Tools avec la charge de travail « Développement Desktop en C++ ».
 
 Exécuter dans PowerShell à la racine du dépôt :
@@ -198,26 +211,10 @@ Les signalements de problèmes et les pull requests sont les bienvenus. Consulte
 
 ## 🧭 Feuille de route
 
-Les changements publiés figurent dans le [journal des modifications](../changelog/fr-FR.md). La [feuille de route](../docs-en/roadmap.md) (en anglais) présente les travaux prévus, dont les deux points suivants.
+Les changements publiés figurent dans le [journal des modifications](../changelog/fr-FR.md). La [feuille de route](../docs-en/roadmap.md) et la liste des [fonctionnalités écartées](../docs-en/not-planned.md) sont disponibles en anglais. L’équipe travaille actuellement sur deux priorités.
 
-- [ ] **Davantage de capteurs matériels** : élargir la prise en charge du matériel grand public à l’aide du pilote officiel PawnIO ; voir le [matériel pris en charge](../docs-en/guide/hardware-data.md), en anglais.
+- [ ] **Davantage de capteurs matériels** — Étendre la prise en charge du matériel grand public grâce au pilote officiel PawnIO. Voir le [matériel pris en charge](../docs-en/guide/hardware-support/supported.md) en anglais.
 - [ ] **Raccourcis étendus** : distinguer les modificateurs gauches et droits et accepter les combinaisons composées uniquement de modificateurs ou de deux touches ordinaires.
-
-<a id="code-signing-policy"></a>
-
-## 🔐 Politique de signature du code
-
-Le service gratuit de signature du code est fourni par [SignPath.io](https://about.signpath.io/) et le certificat par [SignPath Foundation](https://signpath.org/).
-
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-La signature de test est intégrée. Les versions officielles sont actuellement distribuées sans signature Windows Authenticode. Lorsque la signature de production sera activée, elle couvrira l’application Argus, les auxiliaires du Gestionnaire des tâches, le désinstallateur et l’installateur compilés depuis ce dépôt par GitHub Actions. Les programmes tiers inclus conserveront leurs signatures d’origine.
-
-- **Maintenance du code et revue** : [@Ray-lea](https://github.com/Ray-lea), responsable de la maintenance du code et de la revue des contributions externes.
-- **Approbation** : [@Ray-lea](https://github.com/Ray-lea), responsable de l’approbation manuelle de chaque demande de signature de production.
-- **Politique de confidentialité** : [English](../PRIVACY.md#english) · [简体中文](../PRIVACY.md#简体中文). Elle décrit les vérifications de mises à jour activées par défaut, le recours aux proxys, les téléchargements de PawnIO à la demande, les retours volontaires et le traitement des données par des tiers.
-
-Les mises à jour intégrées utilisent une clé de publication Minisign distincte pour vérifier les installateurs et les numéros de version. Windows Authenticode identifie le signataire d’un exécutable.
 
 <a id="acknowledgements"></a>
 

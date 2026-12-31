@@ -97,3 +97,88 @@ impl PluginHttpClient for ReqwestPluginHttpClient {
         })
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::ReqwestPluginHttpClient;
+    use argus_app::external_plugins::PluginManager;
+    use argus_core::plugins::PluginsSettings;
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    #[test]
+    fn external_polling_and_manual_refresh_leave_language_files_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let languages = dir.join("language");
+        std::fs::create_dir(&languages).unwrap();
+        let language = languages.join("sample.json");
+        std::fs::write(&language, b"{}").unwrap();
+        std::fs::write(dir.join("value.txt"), r#"{"id":"room","value":"22"}"#).unwrap();
+        let command = json!({
+            "id":"local",
+            "kind":{"type":"command","program":"cmd.exe","args":["/d", "/c", "type", "value.txt"],"cwd":dir}
+        });
+        std::fs::write(dir.join("local.json"), command.to_string()).unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/sample", server.local_addr().unwrap());
+        let (sent, received) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            for count in 1..=4 {
+                let (mut stream, _) = server.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut header = String::new();
+                while !header.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+                }
+                assert!(header.starts_with("GET /sample "));
+                let body = json!({"items":[{"id":"value","value":count.to_string()}]}).to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                sent.send(count).unwrap();
+            }
+        });
+        let mut settings: PluginsSettings = serde_json::from_value(json!({
+            "magpie":{"enabled":false},
+            "providers":[{"id":"http","pollSeconds":3,"kind":{"type":"httpJson","url":url}}]
+        }))
+        .unwrap();
+        let manager = PluginManager::spawn(
+            settings.clone(),
+            dir.to_owned(),
+            Arc::new(ReqwestPluginHttpClient::new()),
+        );
+        let next = || received.recv_timeout(Duration::from_secs(15)).unwrap();
+        assert_eq!(next(), 1);
+        assert_eq!(next(), 2);
+        // With the next scheduled poll an hour away only a manual refresh
+        // can produce the last sample.
+        settings.providers[0].poll_seconds = 3600;
+        manager.update(settings);
+        assert_eq!(next(), 3);
+        manager.refresh();
+        assert_eq!(next(), 4);
+        worker.join().unwrap();
+        manager.shutdown();
+        let source = manager.source();
+        let snapshot = source.read().unwrap();
+        let readings = snapshot
+            .items
+            .iter()
+            .map(|i| (i.id.as_str(), i.value.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(readings, [("http:value", "4"), ("local:room", "22")]);
+        assert!(snapshot.providers.iter().all(|p| p.error.is_none()));
+        assert_eq!(std::fs::read(language).unwrap(), b"{}");
+    }
+}

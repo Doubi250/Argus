@@ -2,6 +2,7 @@
 //! confirmation modal (`kind == "taskDanger"`).
 
 use super::*;
+use crate::tasks::{TaskIdentity, requires_danger_warning};
 use gpui_kit::component::dialog::Dialog;
 use widgets::{ButtonExt, Tone};
 
@@ -27,8 +28,15 @@ pub(super) fn identity_label(key: &str) -> String {
     }
 }
 
-pub(super) fn is_high_risk(identity: &str, all_privileges: bool) -> bool {
-    all_privileges || matches!(identity, "system" | "trustedInstaller")
+/// The identity a key of `IDENTITIES` names; the standard one for any other.
+fn task_identity(key: &str) -> TaskIdentity {
+    match key {
+        "administrator" => TaskIdentity::Administrator,
+        "otherUser" => TaskIdentity::OtherUser,
+        "system" => TaskIdentity::System,
+        "trustedInstaller" => TaskIdentity::TrustedInstaller,
+        _ => TaskIdentity::Standard,
+    }
 }
 
 /// Deduplicated `DOMAIN\user` strings from the active logon sessions snapshot,
@@ -64,12 +72,16 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         if text(args, "identity").is_empty() {
-            let initial = if boolean(args, "elevated") {
+            let elevated = boolean(args, "elevated");
+            let initial = if elevated {
                 "administrator"
             } else {
-                "standard"
+                argus_view_logic::task_identity::default_identity(&self.prefs)
             };
             args["identity"] = json!(initial);
+            // Only a dialog that started from the remembered choice updates
+            // it: the shell-recovery entry passes its own standard identity.
+            args["rememberIdentity"] = json!(!elevated);
         }
         if boolean(args, "allPrivileges") && text(args, "identity") == "standard" {
             args["identity"] = json!("administrator");
@@ -198,7 +210,7 @@ impl Desktop {
             }
         }
 
-        if is_high_risk(&identity, all_privileges) {
+        if requires_danger_warning(task_identity(&identity), all_privileges) {
             let base_label = if identity == "otherUser" {
                 let user = self
                     .overlay
@@ -282,7 +294,7 @@ impl Desktop {
             .map(|v| v.read(cx).value().to_string())
             .unwrap_or_default();
 
-        let Some((identity_key, all_privileges, other_elevated)) =
+        let Some((identity_key, all_privileges, other_elevated, remember_identity)) =
             self.task_modal_mut().map(|modal| {
                 modal.args["failure"] = Value::Null;
                 let mut id_key = text(&modal.args, "identity").to_owned();
@@ -295,34 +307,36 @@ impl Desktop {
                     modal.args["identity"] = json!("administrator");
                 }
                 let other_elev = boolean(&modal.args, "otherElevated");
-                (id_key, all_priv, other_elev)
+                (
+                    id_key,
+                    all_priv,
+                    other_elev,
+                    boolean(&modal.args, "rememberIdentity"),
+                )
             })
         else {
             return;
         };
 
-        let identity = match identity_key.as_str() {
-            "administrator" => crate::tasks::TaskIdentity::Administrator,
-            "otherUser" => crate::tasks::TaskIdentity::OtherUser,
-            "system" => crate::tasks::TaskIdentity::System,
-            "trustedInstaller" => crate::tasks::TaskIdentity::TrustedInstaller,
-            _ => crate::tasks::TaskIdentity::Standard,
-        };
         let options = crate::tasks::TaskOptions {
             command: command.trim().to_owned(),
-            identity,
+            identity: task_identity(&identity_key),
             all_privileges,
             user: user.trim().to_owned(),
             password: password.into(),
             other_elevated,
             elevated: None,
         };
+        let meta = crate::app_command::RequestMeta {
+            run_task_identity: remember_identity.then(|| identity_key.clone()),
+            ..Default::default()
+        };
 
         self.overlay.busy.insert("task".into());
         self.request(
             crate::app_command::AppCommand::RunTask(options),
             None,
-            crate::app_command::RequestMeta::default(),
+            meta,
             window,
             cx,
         );
@@ -360,7 +374,7 @@ impl Desktop {
         let selected_idx = identity_index(identity);
         let all_privileges = boolean(&modal.args, "allPrivileges") && identity != "standard";
         let other_elevated = boolean(&modal.args, "otherElevated");
-        let high_risk = is_high_risk(identity, all_privileges);
+        let high_risk = requires_danger_warning(task_identity(identity), all_privileges);
 
         let command = self
             .overlay
@@ -853,6 +867,7 @@ impl Desktop {
                                                         window.refresh();
                                                         cx.notify();
                                                     }),
+                                                    window,
                                                 );
                                             }
                                             window.refresh();
@@ -1236,18 +1251,28 @@ fn checkbox_box(checked: bool, p: theme::Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{identity_index, is_high_risk, signed_in_accounts};
+    use super::{IDENTITIES, identity_index, signed_in_accounts, task_identity};
+    use crate::tasks::requires_danger_warning;
     use serde_json::json;
 
     #[test]
-    fn high_risk_predicate_matches_system_trusted_installer_and_all_privileges() {
-        assert!(!is_high_risk("standard", false));
-        assert!(!is_high_risk("administrator", false));
-        assert!(!is_high_risk("otherUser", false));
-        assert!(is_high_risk("system", false));
-        assert!(is_high_risk("trustedInstaller", false));
-        assert!(is_high_risk("administrator", true));
-        assert!(is_high_risk("otherUser", true));
+    fn the_dialogs_identity_keys_decide_the_high_risk_warning() {
+        for key in IDENTITIES {
+            assert_eq!(task_identity(key).as_str(), key);
+        }
+        for (key, high_risk) in [
+            ("standard", false),
+            ("administrator", false),
+            ("otherUser", false),
+            ("system", true),
+            ("trustedInstaller", true),
+            ("unknown", false),
+            ("", false),
+        ] {
+            let identity = task_identity(key);
+            assert_eq!(requires_danger_warning(identity, false), high_risk, "{key}");
+            assert!(requires_danger_warning(identity, true), "{key}");
+        }
     }
 
     #[test]

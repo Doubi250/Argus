@@ -73,15 +73,15 @@ Times are medians on an idle PC, from the mouse click (for a cold start, from la
 
 <table>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/processes-en-dark.svg"><img src="../docs/images/features/processes-en-light.svg" width="390" alt="The Processes page switches from the apps view to the process tree; a search for code then leaves Visual Studio Code and its child processes"></picture><br><b>Processes</b>: browse by app, process tree, or list; search, sort, and end a whole tree. Select multiple processes to end them or change priority together, choose CPU cores, inspect handles, modules, and threads, and spot suspected resource leaks.</td>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/performance-en-dark.svg"><img src="../docs/images/features/performance-en-light.svg" width="390" alt="The Performance page shows CPU utilization, speed, temperature, and power, with a chart for each P-core and E-core"></picture><br><b>Performance</b>: per-core CPU load, speed, temperature, and power, network throughput, plus memory, disk (SMART), and GPU details</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/processes-en-dark.svg"><img src="../docs/images/features/processes-en-light.svg" width="390" alt="The Processes page switches from the apps view to the process tree; a search for code then leaves Visual Studio Code and its child processes"></picture><br><b>Processes</b>: browse by app, process tree, list, or distribution. Combine search fields, sort by user name or other columns and end a whole tree. Select multiple processes to end them or change priority together, choose CPU cores, and inspect handles, modules, and threads. Badges next to names mark 32-bit, unsigned, and unresponsive programs and suspected resource leaks.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/performance-en-dark.svg"><img src="../docs/images/features/performance-en-light.svg" width="390" alt="The Performance page shows CPU utilization, speed, temperature, and power, with a chart for each P-core and E-core"></picture><br><b>Performance</b>: per-core CPU load, speed, temperature and power, network throughput, NPU usage and details for memory, disks (SMART) and GPUs</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/history-en-dark.svg"><img src="../docs/images/features/history-en-light.svg" width="390" alt="On the History page, 3 days is chosen from the time range list, then two periods on the chart are clicked in turn, and the busiest processes in each are listed below"></picture><br><b>History</b>: choose a time range and click any moment on the chart to see the busiest processes at that time</td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/files-en-dark.svg"><img src="../docs/images/features/files-en-light.svg" width="390" alt="A spreadsheet is dropped onto the window; a dialog lists Excel and Windows Explorer as using it, and one of them is ended"></picture><br><b>File locks</b>: drop a file or folder onto the window to list the processes using it</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/rules-en-dark.svg"><img src="../docs/images/features/rules-en-light.svg" width="390" alt="HandBrake is right-clicked, its priority is set to Low, and then Efficiency mode is turned on"></picture><br><b>Context menu</b>: set priority, turn on Efficiency mode, or add a rule that applies at every start</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/rules-en-dark.svg"><img src="../docs/images/features/rules-en-light.svg" width="390" alt="HandBrake is right-clicked, its priority is set to Low, and then Efficiency mode is turned on"></picture><br><b>Context menu</b>: set priority or turn on Efficiency mode. Use <a href="../docs-en/guide/settings/rules.md">process rules</a> to apply CPU cores and CPU, I/O and memory priorities at launch</td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/images/features/ports-en-dark.svg"><img src="../docs/images/features/ports-en-light.svg" width="390" alt="A search for 8080 on the Connections page finds the process listening on the port and the one connected to it, and the connection is closed"></picture><br><b>Connections and ports</b>: find connections and their processes by port, and close them</td>
 </tr>
 <tr>
@@ -92,14 +92,14 @@ Times are medians on an idle PC, from the mouse click (for a cold start, from la
 <table>
 <tr>
 <td width="50%" valign="top"><b>Services and startup apps</b><br>Start, stop and delete services, change their startup type, and enable, disable or delete startup apps. Startup includes non-system scheduled tasks and supports filtering by the “Location” column.</td>
-<td width="50%" valign="top"><b>Tray and monitors</b><br>The tray icon shows live CPU usage, and the desktop and taskbar monitors keep readings on screen; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> shows or hides the window at any time</td>
+<td width="50%" valign="top"><b>Tray and monitors</b><br>Choose CPU, memory, GPU, GPU memory, disk active time or NPU for the tray icon. For the desktop and taskbar monitors, drag readings into groups in the preview and change the style, graphs, colors and spacing. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> shows or hides the window at any time</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><b>Task Manager replacement</b><br>Can <a href="../docs-en/architecture/task-manager.md">replace Windows Task Manager</a> and open on <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>; runs new tasks and restarts Windows Explorer. Run new task offers five choices under Run as.</td>
-<td width="50%" valign="top"><b>Look and languages</b><br>Mica backdrop, following the system accent color and light or dark theme; 14 interface languages</td>
+<td width="50%" valign="top"><b>Look and languages</b><br>Mica follows the system accent and light or dark theme. Choose from 15 built-in languages or load <a href="../docs-en/guide/settings/language-plugins.md">language plugins</a> from files.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>In-app updates</b><br>Stable and Beta channels, background downloads, and release notes in the app</td>
+<td width="50%" valign="top"><b>In-app updates</b><br>Stable and Beta channels with release notes. Resume background downloads, select a source automatically or use only the official mirror.</td>
 <td width="50%" valign="top"><b>Permissions and privacy</b><br>Every process is visible to a standard user; the privileged service and administrator startup are optional. No usage telemetry or automatic crash reporting (<a href="../PRIVACY.md#english">privacy policy</a>)</td>
 </tr>
 </table>
@@ -108,9 +108,22 @@ Times are medians on an idle PC, from the mouse click (for a cold start, from la
 
 ## 📦 Download
 
+> [!IMPORTANT]
+> From v0.7.0 or earlier, manually download and run [v0.9.2](https://github.com/Ray-lea/Argus/releases/tag/v0.9.2) before upgrading to the latest release. For the installed edition, complete the v0.9.2 installation and launch it once.
+
 Get the latest release from [GitHub Releases](https://github.com/Ray-lea/Argus/releases/latest) or the [official download page](https://argustask.com/en/download/).
 
+[**argustask.com**](https://argustask.com/en/) is the only official website, with no other domains or distribution partners.
+
+<a id="code-signing-policy"></a>
+
 See [Installation and updates](../docs-en/start/install.md) for the differences between the installed and portable versions, verifying downloads, and updating.
+
+## 🔒 Privacy policy
+
+Argus processes data about processes, hardware, network connections and resource use locally. Settings, history and diagnostic logs stay on the device. Argus has no usage telemetry, ad tracking or automatic crash reporting.
+
+For details about updates, driver downloads, third-party services and feedback, see the [privacy policy](../PRIVACY.md#english) ([简体中文](../PRIVACY.md#简体中文)).
 
 ## 💻 System requirements
 
@@ -125,13 +138,14 @@ See [compatibility](../docs-en/guide/hardware-data.md#system-compatibility) for 
 | --- | --- |
 | Switch pages | <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>9</kbd> |
 | Next / previous page | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> |
-| Search the current page | <kbd>Ctrl</kbd>+<kbd>F</kbd> |
-| Temporarily pause updates | Hold <kbd>Ctrl</kbd>; release to resume (Processes and Performance) |
+| Search | <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd> |
+| Run new task | <kbd>Ctrl</kbd>+<kbd>N</kbd> (when not typing) |
+| Temporarily pause updates | Hold <kbd>Ctrl</kbd> on Processes or Performance. Releasing it resumes updates unless you paused them manually. |
 | Open details | <kbd>Enter</kbd> |
-| End task | <kbd>Alt</kbd>+<kbd>E</kbd> or <kbd>Delete</kbd> (<kbd>Shift</kbd>+<kbd>Delete</kbd> skips the confirmation) |
-| Show or hide the window (global) | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> |
+| End task | Press <kbd>Alt</kbd>+<kbd>E</kbd> on Processes or <kbd>Delete</kbd> when the process list has focus. <kbd>Shift</kbd>+<kbd>Delete</kbd> skips confirmation. |
+| Show or hide the window (global) | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> by default. You can [change or disable it](../docs-en/guide/settings/shortcuts.md#global-shortcut) in Settings. |
 
-The full shortcut list is available in Settings → Keyboard shortcuts → View shortcuts, and further usage details are covered in the [user guide](../docs-en/guide/README.md).
+The full shortcut list is available in Settings → Keyboard shortcuts → View shortcuts, and further usage details are covered in the [user guide](../docs-en/guide/README.md#keyboard-controls).
 
 ## 📚 Documentation
 
@@ -145,11 +159,12 @@ Official documentation is available in English (`docs-en/`) and Chinese (`docs/`
 | [Architecture](../docs-en/architecture/README.md) | System layers and data flow, tech stack, module responsibilities |
 | [Design](../docs-en/design/README.md) | Design principles, chart animation, window appearance and materials |
 | [Known issues](../docs-en/known-issues.md) | Known limitations of the current version |
+| [Features outside the roadmap](../docs-en/not-planned.md) | Requests the team has reviewed and decided to leave out |
 | [Changelog](../changelog/en-US.md) | Detailed changes in each release |
 
 ## 💬 Community
 
-[![GitHub Discussions](https://img.shields.io/badge/GitHub-Discussions-181717?logo=github&logoColor=white)](https://github.com/Ray-lea/Argus/discussions) [![Official Discord server](https://img.shields.io/badge/Discord-Argus-5865F2?logo=discord&logoColor=white)](https://discord.gg/DUJzvrTNDq) [![QQ group 453803497](https://img.shields.io/badge/QQ%20group-453803497-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/97YqJAQRNK) [![Telegram channel @argustask](https://img.shields.io/badge/Telegram-%40argustask-26A5E4?logo=telegram&logoColor=white)](https://t.me/argustask)
+[![GitHub Discussions](https://img.shields.io/badge/GitHub-Discussions-181717?logo=github&logoColor=white)](https://github.com/Ray-lea/Argus/discussions) [![Official Discord server](https://img.shields.io/badge/Discord-Argus-5865F2?logo=discord&logoColor=white)](https://discord.gg/DUJzvrTNDq) [![QQ group 1102367945](https://img.shields.io/badge/QQ%20group-1102367945-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/vDZcqepGZU) [![Telegram channel @argustask](https://img.shields.io/badge/Telegram-%40argustask-26A5E4?logo=telegram&logoColor=white)](https://t.me/argustask)
 
 Ask usage questions in [GitHub Discussions](https://github.com/Ray-lea/Argus/discussions/categories/q-a). Join the [official Discord server](https://discord.gg/DUJzvrTNDq) or the Chinese-speaking QQ group to report problems, suggest features, or share experiences with other users. The Telegram channel posts release updates and project news. All three are also accessible from Argus under About (Join server, Join QQ group, and Join channel).
 
@@ -158,7 +173,7 @@ Ask usage questions in [GitHub Discussions](https://github.com/Ray-lea/Argus/dis
 Prerequisites:
 
 - Rust `stable-x86_64-pc-windows-msvc` or `stable-aarch64-pc-windows-msvc` toolchain (1.100.0 or later)
-- Node.js 26.x from 26.15.0 (24.x LTS from 24.24.0 is also supported) and pnpm 12.29.0
+- Node.js 26.x from 26.15.0 (24.x LTS from 24.24.0 is also supported) and pnpm 12.30.1
 - Visual Studio Build Tools ("Desktop development with C++" workload)
 
 Run the following commands in PowerShell from the repository root:
@@ -176,24 +191,10 @@ Issues and pull requests are welcome; please read the [contributing guide](../.g
 
 ## 🧭 Roadmap
 
-See the [changelog](../changelog/en-US.md) for released changes and the [roadmap](../docs-en/roadmap.md) for planned work. Current priorities include the following.
+The [changelog](../changelog/en-US.md) lists released changes. See the [roadmap](../docs-en/roadmap.md) for planned work and [Features outside the roadmap](../docs-en/not-planned.md) for requests the team has reviewed and set aside. The team is working on two priorities.
 
-- [ ] **Expanded hardware sensors**: continuing to broaden consumer hardware sensor coverage through the official PawnIO driver (see [hardware coverage](../docs-en/guide/hardware-data.md))
+- [ ] **Hardware sensors** — Expand support for consumer hardware through the official PawnIO driver. See [Supported hardware](../docs-en/guide/hardware-support/supported.md).
 - [ ] **Extended keyboard shortcuts**: distinguishing left and right modifiers, and supporting combinations of only modifier keys or of two non-modifier keys
-
-<a id="code-signing-policy"></a>
-
-## 🔐 Code signing policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-Test signing is integrated; official releases currently ship without Windows Authenticode signatures. Once production signing is enabled, it will cover the Argus application, Task Manager helpers, uninstaller, and installer built from this repository's source by GitHub Actions. Bundled third-party programs retain their original signatures.
-
-- **Committers and reviewers**: [@Ray-lea](https://github.com/Ray-lea), responsible for maintaining the code and reviewing external contributions.
-- **Approvers**: [@Ray-lea](https://github.com/Ray-lea), responsible for manually approving each production signing request.
-- **Privacy policy**: [English](../PRIVACY.md#english) · [简体中文](../PRIVACY.md#简体中文). Covers update checks enabled by default, proxy fallback, on-demand PawnIO downloads, voluntary feedback, and third-party data handling.
-
-In-app updates use a separate Minisign release key to verify installers and version numbers; Windows Authenticode identifies the signer of an executable.
 
 ## 🙏 Acknowledgements
 

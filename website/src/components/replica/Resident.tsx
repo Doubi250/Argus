@@ -2,10 +2,11 @@
 "use client";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Icon, ProcessIcon } from "./icons";
-import { appVersion, machineTotals, processes, readings, sampleAt, rate } from "./model";
+import { appVersion, machineTotals, npuLoad, processes, readings, sampleAt, rate } from "./model";
 import { byMetric } from "./metrics";
+import { defaults, level } from "./limits";
 import { store, useShared, setWidgets, setMonitor, type Request } from "./store";
-import { MiniCurve, MonitorFace, Styles, Readings } from "./MonitorReadings";
+import { MiniCurve, MonitorFace, Styles, Readings, reader } from "./MonitorReadings";
 import { Button } from "./widgets";
 import "./monitors-layer.css";
 
@@ -37,21 +38,23 @@ function RunnerGlyph({ load, mem }: { load: number; mem: number }) {
 
 // The tray icon's looks at 20 px (shell/tray_icon.rs): the window mark with the
 // recent loads cut out of it, the hundred dots with an A, the figure over a bar,
-// or the running cat paced by CPU load and coloured by memory use.
+// or the running cat paced by the selected metric and coloured by memory use.
 export function TrayGlyph({ tick, style }: { tick: number; style: string }) {
-  const sample = sampleAt(tick);
-  const load = Math.min(100, Math.round(sample.cpu));
-  const high = load >= 80;
+  const { trayMetric, limits } = useShared().widgets;
   if (style === "应用图标") return <img src="/assets/argus.svg" width="20" height="20" alt="" />;
-  if (style === "奔跑") return <RunnerGlyph load={load} mem={Math.round(sample.mem)} />;
+  const read = reader(trayMetric);
+  const load = Math.min(100, Math.round(read(tick)));
+  const high = level(trayMetric, limits[trayMetric] ?? defaults(trayMetric), tick, read);
+  const warning = high === "critical" ? "var(--tg-critical)" : "var(--tg-high)";
+  if (style === "奔跑") return <RunnerGlyph load={load} mem={Math.round(sampleAt(tick).mem)} />;
   if (style === "数字")
     return (
       <svg className="w-tray-glyph" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-        <text x="10" y="13.4" textAnchor="middle" fontSize={load > 99 ? 10 : 13} fontWeight="600" fill={high ? "var(--tg-high)" : "currentColor"}>
+        <text x="10" y="13.4" textAnchor="middle" fontSize={load > 99 ? 10 : 13} fontWeight="600" fill={high ? warning : "currentColor"}>
           {load}
         </text>
         <rect x="1" y="17" width="18" height="2" rx="1" fill="currentColor" opacity="0.22" />
-        <rect x="1" y="17" width={(18 * load) / 100} height="2" rx="1" fill={high ? "var(--tg-high)" : "var(--tg-load)"} />
+        <rect x="1" y="17" width={(18 * load) / 100} height="2" rx="1" fill={high ? warning : "var(--tg-load)"} />
       </svg>
     );
   if (style === "占比")
@@ -71,7 +74,7 @@ export function TrayGlyph({ tick, style }: { tick: number; style: string }) {
               width="2"
               height="2"
               rx=".5"
-              fill={on ? (high ? "var(--tg-high)" : "var(--tg-accent)") : "currentColor"}
+              fill={on ? (high ? warning : "var(--tg-accent)") : "currentColor"}
               opacity={on ? 1 : letter ? 0.42 : 0.2}
             />
           );
@@ -79,7 +82,7 @@ export function TrayGlyph({ tick, style }: { tick: number; style: string }) {
       </svg>
     );
   // 走势: five columns of three dots, lit from the bottom by the last five loads.
-  const lit = (t: number) => Math.min(3, Math.max(1, Math.round((Math.min(100, sampleAt(t).cpu) / 100) * 3)));
+  const lit = (t: number) => Math.min(3, Math.max(1, Math.round((Math.min(100, read(t)) / 100) * 3)));
   const dots = Array.from({ length: 5 }, (_, column) => ({ column, rows: lit(tick - 4 + column) }));
   const id = "tg" + tick;
   return (
@@ -97,7 +100,7 @@ export function TrayGlyph({ tick, style }: { tick: number; style: string }) {
       </mask>
       <rect x="1" y="1" width="18" height="18" rx="4.5" fill="currentColor" mask={`url(#${id})`} />
       {Array.from({ length: dots[4].rows }, (_, k) => (
-        <rect key={k} x="15" y={9 + (2 - k) * 3} width="2" height="2" rx=".5" fill={high ? "var(--tg-high)" : "var(--tg-accent)"} />
+        <rect key={k} x="15" y={9 + (2 - k) * 3} width="2" height="2" rx=".5" fill={high ? warning : "var(--tg-accent)"} />
       ))}
     </svg>
   );
@@ -118,6 +121,7 @@ export function TrayPanel({ tick, card, close }: { tick: number; card: boolean; 
   };
   const stats = sampleAt(tick);
   const totals = machineTotals(tick);
+  const npu = npuLoad(tick);
   const tiles = [
     ["cpu", "cpu", "CPU", "chip", stats.cpu, Math.round(stats.cpu) + "%", ""],
     [
@@ -132,10 +136,11 @@ export function TrayPanel({ tick, card, close }: { tick: number; card: boolean; 
     // The busiest GPU, and every adapter's rates (tray.rs).
     ["gpu", "gpu", "GPU", "gpu", totals.gpu, Math.round(totals.gpu) + "%", ""],
     ["net", "wifi", "网络", "network", 0, "↓ " + rate(totals.rx), "↑ " + rate(totals.tx)],
+    ["npu", "npu", "NPU", "chip", npu, Math.round(npu) + "%", ""],
   ] as const;
   if (card)
     return (
-      <div className="w-popup w-tray-popup is-card" role="tooltip" aria-label="悬停卡片">
+      <div className={"w-popup w-tray-popup is-card" + (w.cardHints ? " has-hints" : "")} role="tooltip" aria-label="悬停卡片">
         <header>
           <img src="/assets/argus.svg" width="16" height="16" alt="" />
           <b>Argus</b>
@@ -159,11 +164,13 @@ export function TrayPanel({ tick, card, close }: { tick: number; card: boolean; 
             </div>
           ))}
         </div>
-        <footer>
-          单击：显示或隐藏窗口
-          <br />
-          {w.trayMenu === "快捷面板" ? "右键单击：打开快捷面板" : "右键单击：打开菜单"}
-        </footer>
+        {w.cardHints && (
+          <footer>
+            单击：显示或隐藏窗口
+            <br />
+            {w.trayMenu === "快捷面板" ? "右键单击：打开快捷面板" : "右键单击：打开菜单"}
+          </footer>
+        )}
       </div>
     );
   if (w.trayMenu === "菜单")
@@ -197,9 +204,12 @@ export function TrayPanel({ tick, card, close }: { tick: number; card: boolean; 
             <span>
               <Icon name={icon} size={16} />
               {name}
-              <small>{extra}</small>
+              {id === "net" && <small>{extra}</small>}
             </span>
-            <b>{value}</b>
+            <span>
+              <b>{value}</b>
+              {id === "memoryPercent" && <small>{extra}</small>}
+            </span>
             <MiniCurve id={id} tick={tick} />
           </button>
         ))}

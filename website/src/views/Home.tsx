@@ -21,6 +21,7 @@ import { DownloadButton } from "@/components/site/DownloadButton";
 import { Icon, type IconName } from "@/components/site/Icon";
 import { SiteFrame } from "@/components/site/SiteFrame";
 import { SiteLink } from "@/components/site/SiteLink";
+import { SourceNotice } from "@/components/site/SourceNotice";
 import { differences, docs, docsEn, fastest, latency, latencySets, questions } from "@/lib/home-content";
 import { pageMetadata } from "@/lib/page";
 import { about, docsBaseFor, localized, mebibytes, origin, releases, site, softwareSchema, text, type Language } from "@/lib/site";
@@ -261,7 +262,7 @@ export function Home({ lang, demo }: { lang: Language; demo: ReactNode }) {
             {/* The latest release and what it needs, beside the buttons (under
                 them on a narrow screen). A separator never starts a line. */}
             <div className="hero-meta">
-              <a href="#changelog">
+              <a href={localized(lang, "/changelog/") + "#v" + r.version}>
                 <b className="figures">{r.tag}</b>
                 <span>
                   {t.pill[0]}
@@ -283,6 +284,7 @@ export function Home({ lang, demo }: { lang: Language; demo: ReactNode }) {
               </p>
             </div>
           </div>
+          <SourceNotice lang={lang} />
         </div>
         <HeroSponsors lang={lang} />
         {/* A Windows desktop at the width of the page, drawn at the scale a

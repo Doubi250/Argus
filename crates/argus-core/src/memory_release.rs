@@ -311,16 +311,22 @@ mod native {
         excluded_paths: &[String],
         skip_foreground: bool,
     ) -> Result<(u32, u32), ActionError> {
+        let foreground = skip_foreground.then(foreground_image_path).flatten();
+        trim_pids(enum_pids()?, excluded_paths, foreground)
+    }
+
+    pub(super) fn trim_pids(
+        pids: impl IntoIterator<Item = u32>,
+        excluded_paths: &[String],
+        foreground: Option<String>,
+    ) -> Result<(u32, u32), ActionError> {
         let owner_sid =
             token_user_sid(unsafe { GetCurrentProcess() }).ok_or(ActionError::Failed)?;
         let mut excluded: HashSet<String> =
             excluded_paths.iter().map(|p| normalize_path(p)).collect();
-        if skip_foreground && let Some(fg) = foreground_image_path() {
-            excluded.insert(fg);
-        }
+        excluded.extend(foreground);
 
         let self_pid = unsafe { GetCurrentProcessId() };
-        let pids = enum_pids()?;
         let started = Instant::now();
         let mut trimmed = 0u32;
         let mut skipped = 0u32;
@@ -505,8 +511,27 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn trimming_user_working_sets_succeeds_without_touching_self() {
-        let (trimmed, _skipped) = trim_user_working_sets(&[], false).unwrap();
-        assert!(trimmed > 0 || !cfg!(windows));
+    fn trimming_only_the_owned_child_honours_self_exclusions_and_foreground() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let exe = std::env::current_exe().unwrap();
+        let mut child = Command::new(&exe)
+            .args(["--exact", "process::tests::liveness_child", "--ignored"])
+            .creation_flags(0x08000000)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pids = [std::process::id(), child.id()];
+        let path = exe.to_string_lossy().into_owned();
+        let excluded = native::trim_pids(pids, std::slice::from_ref(&path), None);
+        let foreground = native::trim_pids(pids, &[], Some(normalize_path(&path)));
+        let standard = native::trim_pids(pids, &[], None);
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        assert_eq!(excluded.unwrap(), (0, 2));
+        assert_eq!(foreground.unwrap(), (0, 2));
+        assert_eq!(standard.unwrap(), (1, 1));
     }
 }

@@ -9,7 +9,7 @@
   "tray": {
     "icon": {
       "title": "Tray icon",
-      "desc": "Every style except App icon shows live CPU usage. Trend, Share and Number change color by the CPU usage row in Thresholds; Runner's color shows memory use: amber from 70%, red from 90%.",
+      "desc": "The app icon stays static. Other styles show the metric selected below in real time.",
       "logo": "App icon",
       "load": "Trend",
       "share": "Share",
@@ -18,7 +18,11 @@
     },
     "card": {
       "title": "Hover card",
-      "desc": "Shows live CPU, memory, GPU and network readings while the pointer rests on the tray icon. When off, the system tooltip shows instead."
+      "desc": "Shows live CPU, memory, GPU, NPU and network readings while the pointer rests on the tray icon. When off, the system tooltip shows instead.",
+      "hints": {
+        "title": "Hover card hints",
+        "desc": "Show the click and right-click hints at the bottom of the hover card."
+      }
     },
     "menu": {
       "title": "Right-clicking the tray icon",
@@ -28,12 +32,13 @@
     },
     "moved": {
       "title": "Tray and components",
-      "desc": "The tray icon, the quick panel, what closing the window does and the refresh rate in the tray.",
+      "desc": "Tray icon, quick panel, what happens on close, which page reopens and the refresh rate in the tray.",
       "open": "Open Components"
     },
     "show": {
       "title": "Show tray icon",
       "desc": "When off, Argus keeps running in the background; sampling, history and rules carry on.",
+      "exits": "Hiding the icon doesn't affect sampling, history or rules. Closing the window exits Argus instead of leaving it in the background.",
       "onlyRelaunch": "The global shortcut, the taskbar monitor and the desktop monitor are all off: once the window is closed, only starting Argus again opens it."
     },
     "hide": {
@@ -41,12 +46,26 @@
       "confirm": "Hide icon",
       "body": "Once hidden, reopen the window by launching Argus again. Background sampling and rules continue running as usual.",
       "toast": "Tray icon hidden. You can show it again anytime on the Components page."
+    },
+    "closeQuit": {
+      "title": "Exit Argus?",
+      "body": {
+        "both": "The taskbar monitor and desktop monitor will close with Argus. Keep running turns on “Keep running in the background when closed”.",
+        "taskbar": "The taskbar monitor will close with Argus. Keep running turns on “Keep running in the background when closed”.",
+        "desktop": "The desktop monitor will close with Argus. Keep running turns on “Keep running in the background when closed”."
+      },
+      "keep": "Keep running",
+      "quit": "Exit anyway",
+      "dontAsk": "Don't ask again"
+    },
+    "metric": {
+      "title": "Metric to show",
+      "desc": "Trend, Share and Number change color at the thresholds for this metric.",
+      "runner": "Higher values make the runner faster. It turns amber at 70% memory usage and red at 90%."
     }
   },
   "metrics": {
     "title": "Readings shown",
-    "desc": "Drag a category or a reading to change the order. With more than one GPU, disk or network adapter, readings can be chosen for each device.",
-    "taskbarDesc": "Drag categories or readings to reorder; hover a selected reading to rename it or swap read/write positions.",
     "group": {
       "cpu": "CPU",
       "memory": "Memory",
@@ -55,7 +74,8 @@
       "network": "Network",
       "board": "Motherboard",
       "other": "Other",
-      "plugins": "Plugins"
+      "plugins": "Plugins",
+      "npu": "NPU"
     },
     "all": {
       "disk": "Smart disk display",
@@ -207,6 +227,12 @@
       "short": "Plugin",
       "option": "Plugin",
       "tag": "Plugin"
+    },
+    "npu": {
+      "short": "NPU",
+      "option": "Utilization",
+      "tag": "Load",
+      "name": "NPU"
     }
   },
   "desktop": {
@@ -221,22 +247,24 @@
     },
     "layout": {
       "title": "Layout",
-      "desc": "A panel stacks the device groups vertically; a strip lines them up horizontally and wraps between groups when space runs out.",
       "panel": "Panel",
       "strip": "Strip"
     },
     "style": {
       "title": "Style",
+      "tiles": "Tiles",
+      "matrix": "Matrix",
       "list": "List",
       "curves": "Curves",
-      "gauges": "Gauges"
+      "gauges": "Gauges",
+      "classic": "Classic"
     },
     "grouping": {
-      "title": "Grouping",
-      "desc": "How the List and Curves styles set each device’s readings apart.",
+      "title": "Group look",
       "cards": "Cards",
       "stripes": "Color strips",
-      "rules": "Dividers"
+      "rules": "Dividers",
+      "plain": "None"
     },
     "topmost": {
       "title": "Always on top"
@@ -246,7 +274,7 @@
     },
     "clickThrough": {
       "title": "Click-through",
-      "desc": "Clicks and drags go to the window underneath. Once on, it can be turned off only on this page."
+      "desc": "Clicks and drags go to the window underneath. Once on, turn it off from the Argus window."
     },
     "opacity": {
       "title": "Opacity"
@@ -255,13 +283,54 @@
       "open": "Open Argus",
       "topmost": "Always on top",
       "locked": "Lock position",
-      "settings": "Component settings…",
+      "settings": "Edit desktop monitor…",
       "hide": "Turn off desktop monitor",
       "look": "Layout",
+      "tiles": "Tiles panel",
+      "matrix": "Matrix panel",
       "list": "List panel",
       "curves": "Curves panel",
       "gauges": "Gauges panel",
       "strip": "Strip"
+    },
+    "background": {
+      "title": "Background opacity",
+      "fixed": "Argus is running with opaque windows, so this has no effect."
+    },
+    "zoom": {
+      "title": "Zoom"
+    },
+    "width": {
+      "title": "Width",
+      "brief": "Brief",
+      "full": "Full",
+      "double": "Two columns"
+    },
+    "graph": {
+      "title": "Graph",
+      "desc": "What tiles show with their values. A change here applies to every group; click a tile in the preview to choose another for it.",
+      "curve": "Curve",
+      "side": "Side curve",
+      "bar": "Bar",
+      "ring": "Ring",
+      "none": "None"
+    },
+    "devices": {
+      "swap": "Swap the two readings"
+    },
+    "card": {
+      "title": "Reading card on hover",
+      "desc": "While the pointer rests on a group of readings, shows an overview of its device and the busiest apps beside it. Not shown while “Click-through” is on."
+    },
+    "arrange": {
+      "title": "Arrangement",
+      "lead": "One leads",
+      "side": "Side by side",
+      "lines": "One per line",
+      "auto": "Auto"
+    },
+    "corner": {
+      "title": "Rounded corners"
     }
   },
   "taskbar": {
@@ -283,20 +352,19 @@
     },
     "style": {
       "title": "Style",
-      "desc": "Curves, capsules and large figures need room for two rows of text; on a lower taskbar they show as labels.",
       "labels": "Labels",
+      "graphs": "Two-row curves",
       "curves": "Curves",
       "capsules": "Capsules",
       "figures": "Large figures"
     },
     "panel": {
-      "settings": "Component settings…",
+      "settings": "Edit taskbar monitor…",
       "adjust": "Adjust position",
       "hide": "Turn off taskbar monitor"
     },
     "rows": {
       "title": "Rows",
-      "desc": "Arranges labels in two rows or one on a horizontal taskbar; a low taskbar always uses one.",
       "two": "Two rows",
       "one": "One row"
     },
@@ -310,7 +378,6 @@
     },
     "labelColor": {
       "title": "Label color",
-      "desc": "Color for device labels only (CPU, RAM, GPU, etc.); unaffected by thresholds.",
       "system": "Monochrome",
       "device": "Colored",
       "custom": "Custom",
@@ -323,14 +390,13 @@
       "large": "Large"
     },
     "opacity": {
-      "title": "Opacity",
-      "desc": "Opacity of the monitor's text and tiles. Its window draws no background, so the taskbar always shows through."
+      "title": "Opacity"
     },
     "format": {
       "title": "Number format",
       "standard": {
         "title": "Standard",
-        "desc": "As on the desktop monitor"
+        "desc": "As many decimals as the unit calls for"
       },
       "compact": {
         "title": "Compact",
@@ -341,8 +407,6 @@
         "desc": "Average of the latest 3 samples"
       },
       "custom": "Custom",
-      "unfold": "Show options",
-      "fold": "Hide options",
       "brief": {
         "title": "Rate style",
         "desc": "Brief rates drop B and /s, keeping only the unit's first letter."
@@ -354,10 +418,11 @@
       },
       "decimals": {
         "title": "Decimals",
-        "desc": "Decimal places of percents, temperatures and rates; Auto matches the desktop monitor.",
+        "desc": "Decimal places of percents, temperatures and rates; Auto follows the unit.",
         "auto": "Auto",
         "none": "0",
-        "one": "1"
+        "one": "1",
+        "even": "Even"
       },
       "percent": {
         "title": "Percent sign",
@@ -376,16 +441,13 @@
         "megabytes": "At least {unit}",
         "whole": "Whole numbers",
         "tenths": "1 decimal",
+        "even": "three figures",
         "bare": "No % sign"
+      },
+      "even": {
+        "title": "Even",
+        "desc": "Rates with three figures, so that they stay about as wide"
       }
-    },
-    "name": {
-      "open": "Rename on the taskbar",
-      "label": "Name on the taskbar",
-      "hint": "Only for the taskbar monitor, up to {max} characters. Leave empty to use the default name.",
-      "preview": "Taskbar preview",
-      "reset": "Restore default name",
-      "shown": "“{name}”"
     },
     "cut": {
       "title": {
@@ -425,14 +487,11 @@
       "allDiskRates": "Application rates are totals across all disks.",
       "allNetworkRates": "Application rates are totals across all network adapters.",
       "networkUnavailable": "Per-process network traffic data is unavailable.",
+      "npuUnavailable": "Per-process NPU usage is unavailable.",
       "more": "More actions",
       "performance": "Open in Performance",
       "history": "View history",
       "pluginRefresh": "Refresh"
-    },
-    "swap": {
-      "label": "Swap the order",
-      "undo": "Restore the default order"
     },
     "font": {
       "title": "Font",
@@ -440,7 +499,6 @@
     },
     "fontWeight": {
       "title": "Font weight",
-      "desc": "Standard uses regular labels and medium values; Bold makes all taskbar monitor text bold.",
       "standard": "Standard",
       "bold": "Bold"
     },
@@ -470,6 +528,16 @@
       "fromTop": "From the taskbar's top",
       "hint": "Drag the monitor to move it; it snaps to the edge and to the farthest point that shows every reading. Clicking elsewhere also finishes.",
       "done": "Done"
+    },
+    "card": {
+      "title": "Reading card on hover",
+      "desc": "While the pointer rests on a reading, shows an overview of its device and the busiest apps; on “+N”, lists the readings not shown."
+    },
+    "plate": {
+      "title": "Background",
+      "none": "None",
+      "card": "Card",
+      "capsule": "Capsule"
     }
   },
   "planned": {
@@ -497,7 +565,7 @@
   },
   "thresholds": {
     "title": "High and critical",
-    "desc": "Shared by the desktop and taskbar monitors; the tray icon follows the CPU usage row, except Runner. Values turn amber at High and red at Critical; Hold sets how long a value must stay past the threshold first.",
+    "desc": "The desktop and taskbar monitors and all live tray styles except Runner share these thresholds. Values turn amber at High and red at Critical. Hold sets how long a value must exceed the threshold first.",
     "reading": "Reading",
     "now": "Now",
     "high": "High",
@@ -509,5 +577,195 @@
     "reset": "Restore defaults",
     "resetAll": "Restore all defaults",
     "note": "Disk temperature defaults to the drive's warning temperature (or 70 °C); battery applies only on battery power."
+  },
+  "editor": {
+    "edit": "Edit…",
+    "shows": "{style} · {names}",
+    "showsMore": {
+      "one": "{style} · {names} and more ({count} item)",
+      "other": "{style} · {names} and more ({count} items)"
+    },
+    "at": "{monitor} › {tab}",
+    "openAt": "Open in editor",
+    "show": "Show",
+    "nothing": "No readings shown",
+    "remove": "Remove",
+    "empty": "No devices are shown. Add one below.",
+    "add": "Add a device",
+    "device": {
+      "names": "Names",
+      "hidden": "Not shown",
+      "device": "Device",
+      "single": "Standard",
+      "double": "Double"
+    },
+    "look": {
+      "size": "Size",
+      "colors": "Color and opacity",
+      "text": "Text"
+    },
+    "place": {
+      "end": "Side",
+      "drag": "Drag on the taskbar",
+      "adjust": "Adjust position"
+    },
+    "stage": {
+      "zoomed": "Zoom {zoom}%",
+      "width": "Actual size · width {width}",
+      "actual": "Actual size",
+      "night": "Dark background",
+      "day": "Light background",
+      "white": "White background",
+      "taskbar": "Taskbar · {display}",
+      "click": "Click to change, drag to move",
+      "gap": "Between groups: {width} px"
+    },
+    "title": {
+      "desktop": "Edit desktop monitor",
+      "taskbar": "Edit taskbar monitor"
+    },
+    "sheet": {
+      "home": "Common settings",
+      "shape": "Shape",
+      "text": "Text and color",
+      "order": "Order and groups",
+      "window": "Window",
+      "place": "Position"
+    },
+    "set": {
+      "title": "Presets",
+      "daily": "Everyday",
+      "gaming": "Gaming",
+      "temperatures": "Temperatures",
+      "network": "Network",
+      "everything": "Everything"
+    },
+    "said": {
+      "removed": "Removed “{name}”",
+      "set": "Now showing “{name}”",
+      "parted": "Separated",
+      "joined": "Joined to the previous group",
+      "grouped": "Regrouped",
+      "plain": "The style is back as it comes",
+      "kept": "Saved as “{name}”",
+      "look": "Now in “{name}”",
+      "dropped": "Deleted “{name}”"
+    },
+    "card": {
+      "earlier": "Move earlier",
+      "later": "Move later",
+      "name": "Name",
+      "more": "More",
+      "less": "Less",
+      "alone": "Give it its own group",
+      "split": "Split up",
+      "join": "Join the previous group",
+      "color": "Color",
+      "own": "Set here",
+      "asRest": "Use the setting of the whole monitor",
+      "unit": "Show the unit",
+      "raised": "Show in the top corner",
+      "whole": "Whole group"
+    },
+    "undo": "Undo",
+    "redo": "Redo",
+    "hints": {
+      "title": "Tips",
+      "step": "{at} / {count}",
+      "skip": "Skip",
+      "next": "Next",
+      "done": "Got it",
+      "reading": {
+        "title": "Click a reading to change it",
+        "text": "A card opens beside it where you can rename it, move it or remove it."
+      },
+      "gap": {
+        "title": "Drag a gap to change the spacing",
+        "text": "Hold between two groups and drag: the space between all of them changes together."
+      },
+      "more": {
+        "title": "The rest is here",
+        "text": "Click a tab to switch. Each page stays as you left it. Rest the pointer on a tab to see what is set there."
+      },
+      "group": {
+        "title": "Drag to rearrange and group",
+        "text": "Hold a group’s handle or its empty part to drag all of it. Drag one reading into another group, or out into its own."
+      }
+    },
+    "drag": {
+      "move": "Move here",
+      "alone": "Its own group",
+      "into": "Add to “{name}”",
+      "off": "Release to remove",
+      "where": "Drag beside a reading or between groups"
+    },
+    "group": {
+      "count": "Readings: {count}",
+      "add": "Add a reading",
+      "note": "Readings in one box stand together. Drag to rearrange.",
+      "unshown": "Not shown: click to add, or drag it up",
+      "new": "Drag here for a group of its own",
+      "summary": "Groups: {groups}, readings: {count}",
+      "by": {
+        "device": "By device",
+        "use": "By use"
+      }
+    },
+    "tone": {
+      "usual": "Device color",
+      "cyan": "Cyan",
+      "violet": "Violet",
+      "pink": "Pink",
+      "amber": "Amber",
+      "green": "Green",
+      "blue": "Blue",
+      "any": "Another color"
+    },
+    "own": {
+      "title": "My styles",
+      "name": "My style {number}",
+      "made": "Changed from the style as it comes",
+      "plain": "Restore default",
+      "keep": "Save as my style",
+      "full": "No room for more than {most}",
+      "drop": "Delete “{name}”"
+    }
+  },
+  "spacing": {
+    "title": "Spacing",
+    "overall": "Overall",
+    "desc": "Choosing one also resets the gaps you adjusted individually.",
+    "compact": "Compact",
+    "standard": "Standard",
+    "loose": "Loose",
+    "each": "Individual gaps",
+    "adjusted": "Adjusted: {count}",
+    "edge": "Edges",
+    "ends": "Both ends",
+    "groups": "Between groups",
+    "inside": "Inside cards",
+    "within": "Between readings",
+    "name": "Name to value",
+    "unit": "Value to unit",
+    "rows": "Between rows",
+    "align": {
+      "title": "Alignment",
+      "auto": "Auto",
+      "left": "Left",
+      "center": "Center",
+      "right": "Right"
+    },
+    "separator": {
+      "title": "Separator",
+      "none": "None",
+      "line": "Line",
+      "dot": "Dot"
+    }
+  },
+  "group": {
+    "rates": "Rates",
+    "load": "Load",
+    "two": "{one} and {two}",
+    "other": "Other"
   }
 }

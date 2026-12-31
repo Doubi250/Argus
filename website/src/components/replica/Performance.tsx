@@ -34,6 +34,7 @@ import {
   gpus,
   logical,
   machine,
+  npuLoad,
   noise,
   rate,
   rateCeiling,
@@ -469,7 +470,6 @@ export default function Performance(p: Props) {
   const used = (s.mem / 100) * totalMemory;
   const battery = batteryLevel;
   const discharge = batteryDischarge;
-  const npuLoad=(t:number)=>3+sampleAt(t).gpu*.17;
   const series = (f: (t: number) => number) => seriesOf(samples, f, p.tick);
   // The list's readings change with the samples only: drags and other state
   // render the page again without making them anew.
@@ -800,6 +800,19 @@ export default function Performance(p: Props) {
       `已压缩 ${bytes(resident)}`,
       `压缩内存估计存储了 ${bytes(stored)} 的数据，为系统节省了 ${bytes(stored - resident)} 内存`,
     ].join("\n");
+    // The Committed hover card (memory.rs): the limit's parts, what is left and the peaks.
+    const committed = (used / GB) * 1.27 * GB;
+    const committedHint = [
+      `已提交 ${bytes(committed)}`,
+      "Windows 已向进程和系统自身承诺提供的内存。每个已提交的页面都需要物理内存或分页文件中的空间。",
+      "",
+      `提交限制 ${bytes(48 * GB)}`,
+      `物理内存 ${bytes(32 * GB)} 加分页文件 ${bytes(16 * GB)}`,
+      `剩余 ${bytes(48 * GB - committed)}；自 Windows 启动以来，已提交内存的峰值为 ${bytes(Math.max(34 * GB, committed))}`,
+      "",
+      `分页文件：使用中 ${bytes(1 * GB)}（峰值 ${bytes(1.5 * GB)}），已分配 ${bytes(16 * GB)}`,
+      "有多个分页文件时，峰值为各文件峰值之和",
+    ].join("\n");
     body = (
       <>
         <Head title="内存" model="32 GB DDR5" />
@@ -845,7 +858,7 @@ export default function Performance(p: Props) {
               hint,
             ],
             ["可用", ((totalMemory - used) / GB).toFixed(1), "GB"],
-            ["已提交", `${((used / GB) * 1.27).toFixed(1)} / 48.0`, "GB"],
+            ["已提交", `${((used / GB) * 1.27).toFixed(1)} / 48.0`, "GB", "分页文件 1.0 / 16.0 GB", committedHint],
             ["已缓存", "7.7", "GB"],
             ["分页缓冲池", "640.0", "MB"],
             ["非分页缓冲池", "310.0", "MB"],
@@ -1178,8 +1191,28 @@ export default function Performance(p: Props) {
         />
       </>
     );
-  } else if (p.device==="npu") {
-    body=<><Head title="NPU 0" model="Contoso Neural Accelerator"/><Chart title="利用率 %" top="100%" max={100} curve={curve} color="var(--a-npu)" fill series={[{values:seriesOf(samples,npuLoad,p.tick),color:"var(--a-npu)"}]} readout={{format:percentOf}}/><Stats figures={[["利用率",Math.round(npuLoad(p.tick)),"%"]]} specs={[]}/></>;
+  } else if (p.device === "npu") {
+    const load = npuLoad(p.tick);
+    const memory = `${(0.6 + load / 100).toFixed(1)} / 15.6`;
+    body = (
+      <>
+        <Head title="NPU 0" model="Contoso Neural Accelerator" />
+        <Chart title="利用率 %" top="100%" max={100} curve={curve} color="var(--a-npu)" fill
+          series={[{ values: seriesOf(samples, npuLoad, p.tick), color: "var(--a-npu)" }]} readout={{ format: percentOf }} />
+        <Stats
+          figures={[
+            ["利用率", Math.round(load), "%"],
+            ["共享内存", memory, "GB"],
+            ["总内存", memory, "GB"],
+          ]}
+          specs={[
+            ["驱动版本", "32.0.20000.1000"],
+            ["驱动日期", "2026-09-17"],
+            ["物理位置", "PCI 0000:06:00.1"],
+          ]}
+        />
+      </>
+    );
   } else {
     body = (
       <>

@@ -1,4 +1,5 @@
 // Parts of a one-file `git diff`, for staging some of a file's changes.
+import { t } from "./console-language.mjs";
 
 /** The diff's header lines and its hunks, each a list of lines starting with its `@@` line. */
 export function splitPatch(text) {
@@ -7,6 +8,8 @@ export function splitPatch(text) {
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
   for (const line of lines) {
+    // All selected hunks share the first file's header.
+    if (head.length && line.startsWith("diff ")) throw Error(t("匹配到多个文件，请指定单个文件", "Multiple files matched. Specify one file."));
     if (line.startsWith("@@")) hunks.push([line]);
     else if (hunks.length) hunks.at(-1).push(line);
     else head.push(line);
@@ -40,12 +43,17 @@ export function selectPatch(text, keep, leave = []) {
     if (keep !== "all" && !keep.includes(index + 1)) return;
     const body = [];
     let changes = 0;
+    let droppedAddition = false;
     for (const line of hunk.slice(1)) {
+      // Git attaches a missing-newline marker to the preceding line.
+      if (droppedAddition && line.startsWith("\\ ")) continue;
+      droppedAddition = false;
       const changed = /^[+-]/.test(line);
       const left = changed ? leave.find((part) => line.slice(1).includes(part)) : undefined;
       if (left !== undefined) {
         used.add(left);
         if (line.startsWith("-")) body.push(` ${line.slice(1)}`);
+        else droppedAddition = true;
         continue;
       }
       if (changed) changes++;

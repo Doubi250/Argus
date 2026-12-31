@@ -8,6 +8,7 @@ mod gdi_icon;
 pub(crate) mod hotkey;
 mod magpie_panel;
 mod main_wndproc;
+mod pixels;
 mod taskbar;
 mod taskbar_draw;
 mod tray;
@@ -32,18 +33,18 @@ use windows::{
 use crate::{
     native_runtime::{Host, HostEvent},
     sampler::{Control, WindowState},
-    settings::{Metric, Settings, TaskbarMonitor, Theme, Thresholds, ValueFormat},
+    settings::{Settings, TaskbarMonitor, TaskbarPlace, Theme, Thresholds, ValueFormat},
 };
 
 use crate::tray_anchor;
 pub(crate) use argus_view_logic::taskbar_layout::Target as TaskbarTarget;
 pub use foreground::{
-    dismiss_on_foreground, follow_visibility, open_url, resync_visibility, show_main,
-    started_hidden, toggle_main, window_state,
+    dismiss_on_foreground, follow_visibility, hide_main, open_url, resync_visibility, show_main,
+    show_main_at_page, started_hidden, toggle_main, window_state,
 };
 pub(crate) use foreground::{ignored_pointer, ignores_pointer, show_task_manager};
 pub(crate) use gdi_icon::{TaskbarGroup, TaskbarLook, clear_preview_painter};
-pub use gdi_icon::{taskbar_color, taskbar_preview};
+pub use gdi_icon::{taskbar_color, taskbar_gaps, taskbar_preview};
 pub use main_wndproc::{mark_right_press, right_press, sample_anchor, tray_hover};
 pub(crate) use taskbar::{Adjust as TaskbarAdjust, Adjusted as TaskbarAdjusted};
 pub(crate) use taskbar_draw::default_family as taskbar_default_family;
@@ -62,6 +63,8 @@ struct ShellRuntime {
     pub(super) host: OnceLock<Host>,
     pub(super) view: AtomicU8,
     pub(super) has_shown: AtomicBool,
+    /// Set while `show_main_at_page` shows the window.
+    pub(super) page_asked: AtomicBool,
     pub(super) away: Mutex<Option<(bool, Option<Instant>)>>,
     pub(super) update: Mutex<Option<String>>,
     tray: Mutex<Option<Arc<tray::Worker>>>,
@@ -83,6 +86,8 @@ struct ShellRuntime {
     pub(super) warmed: Mutex<Option<Instant>>,
     pub(super) mica_supported: OnceLock<bool>,
     pub(super) os_build: OnceLock<Option<u32>>,
+    /// What a test instance has in place of Windows' animation effects.
+    pub(super) test_animations: OnceLock<Option<bool>>,
     pub(super) flyout: AtomicBool,
     pub(super) desktop_monitor: AtomicBool,
     pub(super) taskbar_created_msg: OnceLock<u32>,
@@ -95,6 +100,7 @@ impl ShellRuntime {
             host: OnceLock::new(),
             view: AtomicU8::new(WindowState::Hidden as u8),
             has_shown: AtomicBool::new(false),
+            page_asked: AtomicBool::new(false),
             away: Mutex::new(None),
             update: Mutex::new(None),
             tray: Mutex::new(None),
@@ -114,6 +120,7 @@ impl ShellRuntime {
             warmed: Mutex::new(None),
             mica_supported: OnceLock::new(),
             os_build: OnceLock::new(),
+            test_animations: OnceLock::new(),
             flyout: AtomicBool::new(false),
             desktop_monitor: AtomicBool::new(false),
             taskbar_created_msg: OnceLock::new(),
@@ -151,14 +158,33 @@ pub(crate) fn window_title(window: &gpui_kit::gpui::Window) -> String {
     String::from_utf16_lossy(&title[..length.max(0) as usize])
 }
 
+/// Rounds a pop-up's corners and keeps the system's border along them, as
+/// the system's own flyouts have it: GPUI takes the border off pop-ups.
 pub(crate) fn round_corners(hwnd: HWND) {
+    set_edge(hwnd, true);
+}
+
+/// Has the system round a pop-up's corners and draw its border and shadow
+/// along them, or leave its edges alone.
+fn set_edge(hwnd: HWND, on: bool) {
+    // Fails before Windows 11, which does neither.
+    let (corners, border) = if on {
+        (DWMWCP_ROUND, DWMWA_COLOR_DEFAULT)
+    } else {
+        (DWMWCP_DONOTROUND, DWMWA_COLOR_NONE)
+    };
     unsafe {
-        let round = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&raw const round).cast(),
-            size_of_val(&round) as u32,
+            (&raw const corners).cast(),
+            size_of_val(&corners) as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&raw const border).cast(),
+            size_of_val(&border) as u32,
         );
     }
 }
@@ -170,12 +196,7 @@ pub(crate) fn is_visible(hwnd: HWND) -> bool {
 /// Fault injection stays inside an explicitly isolated test instance.
 pub(crate) fn test_tray_delay() -> Option<Duration> {
     *RUNTIME.tray_delay.get_or_init(|| {
-        let args: Vec<_> = std::env::args().collect();
-        if !args.iter().any(|arg| arg == "--test")
-            || !args.windows(2).any(|pair| {
-                pair[0] == "--identifier" && pair[1].starts_with("dev.argus.taskmanager.test.")
-            })
-        {
+        if !isolated_test() {
             return None;
         }
         let millis = std::env::var("ARGUS_TEST_TRAY_DELAY_MS")
@@ -224,7 +245,13 @@ pub fn app_title() -> String {
     argus_app::config::app_title()
 }
 
+/// Windows' animation effects. An isolated development test instance may
+/// stand in for them (`ARGUS_TEST_SYSTEM_ANIMATIONS`): hosted CI runners
+/// turn them off, which steps that watch a transition cannot do without.
 pub fn animations_enabled() -> bool {
+    if let Some(enabled) = *RUNTIME.test_animations.get_or_init(test_animations) {
+        return enabled;
+    }
     let mut enabled = windows::core::BOOL(1);
     unsafe {
         let _ = SystemParametersInfoW(
@@ -235,6 +262,30 @@ pub fn animations_enabled() -> bool {
         );
     }
     enabled.as_bool()
+}
+
+/// `ARGUS_TEST_SYSTEM_ANIMATIONS` in an isolated development test instance:
+/// `1` as if Windows' animation effects were on, `0` off.
+fn test_animations() -> Option<bool> {
+    if !cfg!(debug_assertions) || !isolated_test() {
+        return None;
+    }
+    match std::env::var("ARGUS_TEST_SYSTEM_ANIMATIONS").ok()?.as_str() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether this is an explicitly isolated test instance (`--test` with a
+/// `dev.argus.taskmanager.test.*` identifier): the only one test overrides
+/// reach.
+fn isolated_test() -> bool {
+    let args: Vec<_> = std::env::args().collect();
+    args.iter().any(|arg| arg == "--test")
+        && args.windows(2).any(|pair| {
+            pair[0] == "--identifier" && pair[1].starts_with("dev.argus.taskmanager.test.")
+        })
 }
 
 pub fn supports_mica() -> bool {
@@ -251,18 +302,14 @@ fn detect_mica() -> bool {
     // Only isolated development tests may substitute the backdrop's OS build.
     // Keep the composition renderer unchanged to exercise the real solid fallback.
     let test_build = if cfg!(debug_assertions) {
-        let args: Vec<_> = std::env::args().collect();
-        (args.iter().any(|arg| arg == "--test")
-            && args.windows(2).any(|pair| {
-                pair[0] == "--identifier" && pair[1].starts_with("dev.argus.taskmanager.test.")
-            }))
-        .then(|| {
-            std::env::var("ARGUS_TEST_BACKDROP_BUILD")
-                .ok()?
-                .parse()
-                .ok()
-        })
-        .flatten()
+        isolated_test()
+            .then(|| {
+                std::env::var("ARGUS_TEST_BACKDROP_BUILD")
+                    .ok()?
+                    .parse()
+                    .ok()
+            })
+            .flatten()
     } else {
         None
     };
@@ -323,20 +370,25 @@ pub fn apply_theme(app: &Host, theme: Theme) {
     RUNTIME
         .system_dark
         .store(if is_dark { 2 } else { 1 }, Ordering::Relaxed);
-    let dark = i32::from(is_dark);
     if let Some(window) = app.get_window("main")
         && let Ok(hwnd) = window.hwnd()
     {
-        unsafe {
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                (&dark as *const i32).cast(),
-                4,
-            );
-        }
+        dark_frame(hwnd, is_dark);
     }
     app.emit(HostEvent::ThemeChanged { dark: is_dark });
+}
+
+/// Has Windows draw the window's frame and backdrop dark, or light.
+pub(crate) fn dark_frame(hwnd: HWND, dark: bool) {
+    let dark = i32::from(dark);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark as *const i32).cast(),
+            4,
+        );
+    }
 }
 
 /// Re-evaluates system theme on `WM_SETTINGCHANGE`, skipping GPUI wakeups when
@@ -362,12 +414,6 @@ pub fn apply_language(app: &Host) {
     app.emit(HostEvent::LanguageChanged);
 }
 
-fn tray_usage(load: u8, memory: f64) -> (String, u8) {
-    let memory = memory.round().clamp(0., 100.) as u8;
-    let usage = argus_core::tr!("tray.tooltip", cpu = load, memory = memory);
-    (format!("{}\n{usage}", app_title()), memory)
-}
-
 pub fn build_tray(app: &Host) -> anyhow::Result<()> {
     if app.exit_code().is_some() {
         return Ok(());
@@ -385,7 +431,6 @@ pub fn build_tray(app: &Host) -> anyhow::Result<()> {
     let _ = RUNTIME.tray_id.set(guid);
     let mut native = NativeTray::new(hwnd, guid);
     let settings = app.settings().get();
-    apply_thresholds(&settings.thresholds);
     let initial = tray::Update {
         title: app_title(),
         hidden: !settings.tray_visible,
@@ -401,6 +446,13 @@ pub fn build_tray(app: &Host) -> anyhow::Result<()> {
                 argus_core::diagnostics::io(error),
             )
         })?;
+    worker.thresholds(&settings.thresholds);
+    worker.style(
+        settings.tray_visible,
+        settings.tray_icon,
+        settings.tray_metric,
+        !settings.tray_card,
+    );
     worker.badge(RUNTIME.update.lock().unwrap().is_some());
     *slot = Some(Arc::new(worker));
     Ok(())
@@ -461,6 +513,16 @@ pub fn apply_taskbar_monitor(app: &Host, monitor: &TaskbarMonitor) {
             argus_core::diagnostics::io(&error),
         ),
     }
+}
+
+/// Where the taskbar monitor is set to sit: the place chosen, or the usual
+/// one on the taskbar of its display (`TaskbarPlace::usual`). Where it lies
+/// may differ (`taskbar::Reach::side`).
+pub fn taskbar_place(monitor: &TaskbarMonitor) -> TaskbarPlace {
+    monitor.place.unwrap_or_else(|| {
+        let test = std::env::args().any(|arg| arg == "--test");
+        taskbar::usual_place(&monitor.display, test)
+    })
 }
 
 /// Puts a test instance's stand-in taskbars, and the taskbar monitor with
@@ -719,53 +781,19 @@ pub fn sampling_state(hwnd: HWND) -> WindowState {
     }
 }
 
-/// The limits the tray icon colours the CPU load by, as the settings last
-/// said (`apply_thresholds`).
-static TRAY_LIMITS: Mutex<Thresholds> = Mutex::new(Thresholds(std::collections::BTreeMap::new()));
-/// How long the tray's CPU load has been past its limits, for a hold.
-static TRAY_HEAT: std::sync::LazyLock<Mutex<argus_view_logic::heat::Heat>> =
-    std::sync::LazyLock::new(Default::default);
-
 /// The limits that colour the readings, as saved: the tray icon follows
 /// them with its next sample (the monitors follow the interface's copy).
 pub fn apply_thresholds(thresholds: &Thresholds) {
-    *TRAY_LIMITS.lock().unwrap() = thresholds.clone();
-}
-
-/// What the tray shows of a sample's CPU load at `now`: its whole percent,
-/// and how it stands against the CPU's `limits`, held in `heat` as they say
-/// (0 normal, 1 high, 2 critical). The load is measured as the monitors
-/// measure the CPU's, to the precision of its limits.
-fn tray_cpu(
-    cpu: f64,
-    limits: &Thresholds,
-    heat: &mut argus_view_logic::heat::Heat,
-    now: Instant,
-) -> (u8, u8) {
-    use argus_view_logic::heat::{Bounds, HIGH, Level};
-    use argus_view_logic::monitor_projection::measured;
-    let load = cpu.clamp(0., 100.);
-    let level = Bounds::of(Metric::Cpu, limits, Some(HIGH)).map_or(0, |bounds| {
-        match heat.settle("cpu", Some(measured(load, &bounds)), &bounds, now) {
-            Level::Normal => 0,
-            Level::High => 1,
-            Level::Critical => 2,
-        }
-    });
-    (load.round() as u8, level)
-}
-
-/// A new sample for the tray: its tooltip, CPU load and memory use.
-pub fn set_tray_reading(cpu: f64, memory: f64) {
     if let Some(worker) = RUNTIME.tray.lock().unwrap().clone() {
-        let (load, level) = tray_cpu(
-            cpu,
-            &TRAY_LIMITS.lock().unwrap(),
-            &mut TRAY_HEAT.lock().unwrap(),
-            Instant::now(),
-        );
-        let (text, memory) = tray_usage(load, memory);
-        worker.reading(&text, load, level, memory);
+        worker.thresholds(thresholds);
+    }
+}
+
+/// A new sample for the tray icon and the CPU/memory tooltip.
+pub fn set_tray_reading(snapshot: &argus_core::Snapshot) {
+    if let Some(worker) = RUNTIME.tray.lock().unwrap().clone() {
+        let sample = tray::Sample::from(snapshot);
+        worker.reading(&sample.title(), sample);
     }
 }
 
@@ -776,6 +804,7 @@ pub fn apply_tray(settings: &Settings) {
         worker.style(
             settings.tray_visible,
             settings.tray_icon,
+            settings.tray_metric,
             !settings.tray_card,
         );
     }
@@ -822,60 +851,6 @@ pub fn set_tray_update(_app: &Host, version: Option<&str>) {
     *RUNTIME.update.lock().unwrap() = version.map(str::to_owned);
     if let Some(worker) = RUNTIME.tray.lock().unwrap().clone() {
         worker.badge(version.is_some());
-    }
-}
-
-#[cfg(test)]
-mod tray_level_tests {
-    use super::tray_cpu;
-    use crate::settings::Thresholds;
-    use argus_core::monitors::Limit;
-    use argus_view_logic::heat::Heat;
-    use std::time::Instant;
-
-    #[test]
-    fn tooltip_percentages_match_the_icon_at_half_values() {
-        let (load, _) = tray_cpu(
-            80.5,
-            &Thresholds::default(),
-            &mut Heat::default(),
-            Instant::now(),
-        );
-        let expected = argus_core::tr!("tray.tooltip", cpu = "81", memory = "63");
-        let (text, memory) = super::tray_usage(load, 62.5);
-        assert_eq!((load, memory), (81, 63));
-        assert!(text.ends_with(&expected));
-    }
-
-    /// CPU samples are widened from f32 before threshold comparison.
-    #[test]
-    fn the_tray_measures_the_load_as_the_monitors_do() {
-        let shown = |high: f64, load: f32| {
-            let limit = Limit {
-                high: Some(high),
-                ..Default::default()
-            };
-            let thresholds = Thresholds([("cpu".to_owned(), limit)].into());
-            tray_cpu(
-                f64::from(load),
-                &thresholds,
-                &mut Heat::default(),
-                Instant::now(),
-            )
-        };
-        for (high, load, expected) in [
-            (80.2, 80.3, (80, 1)),
-            (79.9, 79.8, (80, 0)),
-            (80.5, 80.4, (80, 0)),
-            // 80.449997: 80.4.
-            (80.5, 80.45, (80, 0)),
-            (80.5, 80.46, (80, 1)),
-            (80.5, 80.6, (81, 1)),
-            (80., 79.6, (80, 1)),
-            (80., 79.4, (79, 0)),
-        ] {
-            assert_eq!(shown(high, load), expected, "{load} against {high}");
-        }
     }
 }
 

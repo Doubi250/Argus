@@ -159,19 +159,19 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.29.0
-          cache: true
+          version: 12.30.1
 
       - name: Install Rust
         run: |
-          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt,clippy --no-self-update
+          $toolchain = "$(Get-Content .rust-version)-x86_64-pc-windows-msvc"
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt,clippy --no-self-update
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup default stable-x86_64-pc-windows-msvc
+          rustup default "$toolchain"
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: fork-release-x64
-          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -186,7 +186,7 @@ jobs:
           pnpm docs:lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/module-cycles.mjs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo fmt --all --check; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p argus-core -p argus-view-logic -p argus-app --locked; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p argus-core -p argus-view-logic -p argus-app -p argus-service -p argus-plugin --locked --no-fail-fast; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build standalone x64 binary
         run: |
@@ -201,6 +201,7 @@ jobs:
           "SHORT_SHA=$short" >> $env:GITHUB_ENV
           node scripts/build.mjs --arch x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CACHE_ON_FAILURE=true" >> $env:GITHUB_ENV
 
       - name: Stage release artifacts and SHA-256 checksums
         run: |

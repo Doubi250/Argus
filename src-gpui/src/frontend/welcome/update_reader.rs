@@ -186,6 +186,7 @@ impl Desktop {
                 .into_any_element();
             return reader
                 .child(self.rise("update-rise-notes", dialog, first, content, cx))
+                .child(self.website_changelog(dialog, first + 1, cx))
                 .into_any_element();
         }
         let notes = entries
@@ -423,7 +424,42 @@ impl Desktop {
                 ),
             );
         }
-        reader.into_any_element()
+        reader
+            .child(self.website_changelog(dialog, first + 3, cx))
+            .into_any_element()
+    }
+
+    /// The way to every release's notes, on the website, under those the
+    /// dialog `dialog` shows; it comes in at step `order` (`rise`).
+    fn website_changelog(&self, dialog: u64, order: usize, cx: &mut Context<Self>) -> AnyElement {
+        let link = self
+            .btn_small(
+                "release-website",
+                label("updates.dialog.website"),
+                Some("ExternalIcon"),
+                Tone::Ghost,
+            )
+            .role(Role::Link)
+            // The icon in line with the notes' edge.
+            .ml(px(-8.))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.request(
+                    crate::app_command::AppCommand::OpenProjectPage {
+                        page: "changelog".to_owned(),
+                    },
+                    None,
+                    crate::app_command::RequestMeta::default(),
+                    window,
+                    cx,
+                )
+            }));
+        self.rise(
+            "update-rise-website",
+            dialog,
+            order,
+            div().flex().child(link),
+            cx,
+        )
     }
 
     /// While a release folds or unfolds, its dialog takes the height it
@@ -518,8 +554,9 @@ impl Desktop {
     /// How many changes of each kind several releases bring, in the
     /// website's order of kinds, under the changelog's own headings.
     fn change_summary(&self, notes: &[Note]) -> AnyElement {
-        const ORDER: [Kind; 7] = [
+        const ORDER: [Kind; 8] = [
             Kind::Feature,
+            Kind::Device,
             Kind::Fix,
             Kind::Performance,
             Kind::Breaking,
@@ -559,7 +596,10 @@ impl Desktop {
             UpdatePhase::Available => {
                 let version = status.version.clone().unwrap_or_default();
                 self.request(
-                    crate::app_command::AppCommand::OpenReleasePage { version },
+                    crate::app_command::AppCommand::OpenReleasePage {
+                        version,
+                        portable_download: true,
+                    },
                     None,
                     crate::app_command::RequestMeta::default(),
                     window,
@@ -711,6 +751,7 @@ impl Desktop {
                 this.request(
                     crate::app_command::AppCommand::OpenReleasePage {
                         version: target_open.clone(),
+                        portable_download: false,
                     },
                     None,
                     crate::app_command::RequestMeta::default(),
@@ -928,6 +969,7 @@ impl Desktop {
         let p = self.nav.palette;
         match kind {
             Kind::Feature => p.network,
+            Kind::Device => p.accent,
             Kind::Fix => p.cpu,
             Kind::Performance => p.io,
             Kind::Breaking => p.gpu,

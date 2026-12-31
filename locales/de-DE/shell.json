@@ -45,6 +45,7 @@
     "runTask": "Neue Aufgabe ausführen…",
     "fileLock": "Prozesse suchen, die eine Datei verwenden…",
     "fileLockDetail": "Auch per Ablegen",
+    "rules": "Prozessregeln…",
     "exportCsv": "Aktuelle Seite als CSV exportieren…",
     "csvFile": "CSV-Dateien",
     "csvSaved": "CSV-Datei exportiert.",
@@ -67,7 +68,19 @@
   "search": {
     "processes": "Nach Name, PID, Pfad oder Dienst suchen",
     "short": "Suchen",
-    "clear": "Suche löschen"
+    "clear": "Suche löschen",
+    "suggest": {
+      "fields": "Filterfelder",
+      "values": "Werte für {field}:",
+      "hint": "Leerzeichen für UND, | für ODER · Tab zum Vervollständigen",
+      "window": "Fenstertitel",
+      "user": "Benutzer",
+      "port": "Lokaler oder Remote-Port",
+      "address": "Lokale oder Remote-Adresse",
+      "account": "Anmeldekonto",
+      "entry": "Eintragsname",
+      "frozen": "Eingefroren"
+    }
   },
   "viewMode": {
     "apps": {
@@ -78,6 +91,9 @@
     },
     "list": {
       "label": "Liste"
+    },
+    "treemap": {
+      "label": "Verteilung"
     }
   },
   "status": {
@@ -86,6 +102,10 @@
     "cached": "Im Cache",
     "pagedPool": "Ausgelagerter Pool",
     "uptime": "Betriebszeit",
+    "boot": "Systemstart",
+    "availableMemory": "Verfügbarer RAM",
+    "dedicated": "Dedizierter Grafikspeicher",
+    "runtime": "Restlaufzeit",
     "orderHeld": "Sortierung angehalten",
     "orderHeldHint": "Der Zeiger befindet sich über der Prozessliste: Die Zeilen bleiben an ihrem Platz, die Werte werden weiter aktualisiert. Sobald der Zeiger die Liste verlässt, werden die Zeilen neu sortiert.",
     "paused": "Aktualisierung angehalten",
@@ -99,12 +119,11 @@
     "body": "Argus ist kostenlos und quelloffen. Ein Stern auf GitHub hilft anderen, Argus zu finden, und motiviert die Weiterentwicklung.",
     "open": "Stern auf GitHub vergeben",
     "quiet": "Nicht erneut erinnern",
-    "off": "Die Stern-Erinnerung wurde deaktiviert. Sie lässt sich in den Einstellungen wieder aktivieren.",
     "settings": "Einstellungen öffnen"
   },
   "portable": {
     "title": "Dies ist die portable Version",
-    "body": "Die portable Version bietet keine In-App-Updates, keine Startmenüverknüpfung und keinen Deinstallationseintrag und aktualisiert den Dienst nicht automatisch. Für den Alltag wird die installierte Version empfohlen (Einstellungen und Verlauf bleiben erhalten).",
+    "body": "Die portable Version bietet keine In-App-Updates, keine Startmenüverknüpfung und keinen Windows-Deinstallationseintrag. Wenn Sie den privilegierten Dienst, Administratorstart oder den Task-Manager-Ersatz aktivieren, bereinigen Sie diese vor dem Löschen in den Einstellungen; für den Alltag wird die installierte Version empfohlen (Einstellungen und Verlauf bleiben erhalten).",
     "website": "Von der Website herunterladen",
     "github": "Von GitHub herunterladen"
   },

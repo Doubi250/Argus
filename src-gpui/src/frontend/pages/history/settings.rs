@@ -6,6 +6,7 @@ use super::super::section_rail::SectionCard;
 use super::super::settings::short_time;
 use super::*;
 use crate::frontend::widgets::{ButtonExt, Tone};
+use crate::platform::file_picker::Pick;
 use argus_app::commands::HistoryUsageView;
 use argus_core::history::{HistoryDetail, RecordGroups, WriteFailure};
 
@@ -37,7 +38,7 @@ type Recorded = fn(&RecordGroups) -> bool;
 /// What can be left out, in the order shown: whether it is read through the
 /// privileged service when Argus runs with standard rights, and whether it
 /// is recorded.
-const GROUPS: [(&str, bool, Recorded); 11] = [
+const GROUPS: [(&str, bool, Recorded); 12] = [
     ("cpuExtra", false, |record| record.cpu_extra),
     ("sensors", true, |record| record.sensors),
     ("memoryDetail", false, |record| record.memory_detail),
@@ -45,6 +46,7 @@ const GROUPS: [(&str, bool, Recorded); 11] = [
     ("disks", false, |record| record.disks),
     ("nics", false, |record| record.nics),
     ("gpus", false, |record| record.gpus),
+    ("npus", false, |record| record.npus),
     ("batteryDetail", false, |record| record.battery_detail),
     ("processDisk", false, |record| record.process_disk),
     ("processNetwork", true, |record| record.process_network),
@@ -265,6 +267,15 @@ impl Desktop {
                 Some(self.history_badge(None, label("settings.data.history.record.alwaysBadge"))),
             ));
         for (key, service, recorded) in GROUPS {
+            if key == "npus"
+                && self
+                    .snapshot
+                    .as_ref()
+                    .is_none_or(|s| s.hardware.npus.is_empty())
+                && !self.perf.history.channels.iter().any(|c| c.key == "npu")
+            {
+                continue;
+            }
             let on = recorded(&settings.history_record);
             let badge = service.then(|| {
                 if ready {
@@ -560,6 +571,32 @@ impl Desktop {
         SectionCard::new(element, [title, merged_desc])
     }
 
+    /// Asks for a folder to keep the records in, in a dialog that stays above
+    /// the main window; once one is chosen, the card asks whether the records
+    /// go along.
+    fn pick_history_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.options.fixture.is_some() {
+            return;
+        }
+        let dialog = rfd::FileDialog::new().set_title(label("settings.data.history.place.pick"));
+        let Some(picker) = self.start_picker(window, cx, "history-place", dialog, Pick::Folder)
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Some(path) = picker.choose().await else {
+                return;
+            };
+            drop(picker);
+            let _ = this.update(cx, |this, cx| {
+                this.perf.history_move_to = Some(path.to_string_lossy().into_owned());
+                this.perf.history_move_records = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Where the records are kept: the folder (the default one or another),
     /// opened in File Explorer or changed; a folder chosen asks, under the
     /// card, whether the records go along.
@@ -616,19 +653,7 @@ impl Desktop {
                 Tone::Plain,
             )
             .inert(busy)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.overlay.busy.insert("pickHistory".into());
-                this.request(
-                    crate::app_command::AppCommand::PickPath {
-                        folder: true,
-                        task: None,
-                    },
-                    None,
-                    crate::app_command::RequestMeta::default(),
-                    window,
-                    cx,
-                );
-            }))
+            .on_click(cx.listener(|this, _, window, cx| this.pick_history_place(window, cx)))
             .into_any_element();
         let mut controls = vec![open, change];
         if custom {

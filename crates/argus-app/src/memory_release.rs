@@ -37,21 +37,23 @@ fn run_release_with_foreground(
         if elevated {
             return purge_system_memory_lists().map(|()| false);
         }
-        match router.route(&PrivilegedOperation::ReleaseMemoryDeep) {
-            Ok(PrivilegedRoute::Replied(reply)) => match *reply {
-                PrivilegedReply::Done => Ok(true),
-                PrivilegedReply::Error(error) => Err(error),
-                _ => Err(ActionError::UnexpectedReply),
-            },
-            Ok(PrivilegedRoute::Absent | PrivilegedRoute::Outdated) => {
-                Err(ActionError::AccessDenied)
-            }
-            Err(message) => {
-                log::warn!("memory release service route failed: {message}");
-                Err(ActionError::AccessDenied)
-            }
-        }
+        service_release(router.route(&PrivilegedOperation::ReleaseMemoryDeep))
     })
+}
+
+fn service_release(route: Result<PrivilegedRoute, String>) -> Result<bool, ActionError> {
+    match route {
+        Ok(PrivilegedRoute::Replied(reply)) => match *reply {
+            PrivilegedReply::Done => Ok(true),
+            PrivilegedReply::Error(error) => Err(error),
+            _ => Err(ActionError::UnexpectedReply),
+        },
+        Ok(PrivilegedRoute::Absent | PrivilegedRoute::Outdated) => Err(ActionError::AccessDenied),
+        Err(message) => {
+            log::warn!("memory release service route failed: {message}");
+            Err(ActionError::AccessDenied)
+        }
+    }
 }
 
 /// Suspend-aware wall-clock schedule for automatic memory release.
@@ -62,6 +64,16 @@ pub struct ReleaseSchedule {
 }
 
 impl ReleaseSchedule {
+    fn should_release(
+        &mut self,
+        now: Duration,
+        settings: &MemoryReleaseSettings,
+        sample: impl FnOnce() -> Option<f64>,
+    ) -> bool {
+        self.due(now, settings)
+            && sample().is_some_and(|used| used >= f64::from(settings.threshold_percent))
+    }
+
     pub fn due(&mut self, now: Duration, settings: &MemoryReleaseSettings) -> bool {
         if !settings.automatic {
             self.last_due = None;
@@ -129,13 +141,7 @@ pub fn spawn_scheduler(
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default();
-                if !schedule.due(now, &cfg) {
-                    continue;
-                }
-                let Some(used_percent) = memory_used_percent() else {
-                    continue;
-                };
-                if used_percent < f64::from(cfg.threshold_percent) {
+                if !schedule.should_release(now, &cfg, memory_used_percent) {
                     continue;
                 }
                 let report = run_release_with_foreground(
@@ -160,6 +166,46 @@ pub fn spawn_scheduler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_release_requires_a_successful_reply_from_a_compatible_service() {
+        for route in [PrivilegedRoute::Absent, PrivilegedRoute::Outdated] {
+            assert!(matches!(
+                service_release(Ok(route)),
+                Err(ActionError::AccessDenied)
+            ));
+        }
+        let replied = |reply| service_release(Ok(PrivilegedRoute::Replied(Box::new(reply))));
+        assert!(matches!(replied(PrivilegedReply::Done), Ok(true)));
+        assert!(matches!(
+            replied(PrivilegedReply::Error(ActionError::NotFound)),
+            Err(ActionError::NotFound)
+        ));
+        assert!(matches!(
+            replied(PrivilegedReply::Priority(
+                argus_core::actions::Priority::Normal
+            )),
+            Err(ActionError::UnexpectedReply)
+        ));
+    }
+
+    #[test]
+    fn only_a_due_sample_at_or_above_the_threshold_can_start_a_release() {
+        let mut schedule = ReleaseSchedule::default();
+        let mut settings = MemoryReleaseSettings {
+            automatic: true,
+            interval_minutes: 1,
+            threshold_percent: 80,
+            ..Default::default()
+        };
+        assert!(!schedule.should_release(Duration::ZERO, &settings, || unreachable!()));
+        assert!(!schedule.should_release(Duration::from_secs(60), &settings, || Some(79.9)));
+        assert!(!schedule.should_release(Duration::from_secs(119), &settings, || unreachable!()));
+        assert!(schedule.should_release(Duration::from_secs(120), &settings, || Some(80.)));
+        assert!(!schedule.should_release(Duration::from_secs(180), &settings, || None));
+        settings.automatic = false;
+        assert!(!schedule.should_release(Duration::from_secs(240), &settings, || unreachable!()));
+    }
 
     #[test]
     fn schedule_fires_after_interval_and_resets_across_clock_jump() {

@@ -1,5 +1,6 @@
 "use client";
 import { useSyncExternalStore } from "react";
+import type { Limits } from "./limits";
 import { adapters, disks, gpus, machine, transferred } from "./model";
 
 // Shared between the parts of the home page: the accent picker recolours the
@@ -25,7 +26,7 @@ export type Page =
 export interface Request {
   page: Page;
   view?: "apps" | "tree" | "list";
-  device?: "cpu" | "memory" | "disk" | "wifi" | "gpu" | "battery";
+  device?: "cpu" | "memory" | "disk" | "wifi" | "gpu" | "npu" | "battery";
   details?: boolean;
   cores?: boolean;
   range?: "1h" | "6h" | "1d" | "7d";
@@ -76,6 +77,7 @@ export const monitorGroups: { name: string; rows: MonitorRow[]; keys: string[] }
           ]
         : [{ title: "网络", detail: adapters[0].name + " · " + adapters[0].model, keys: ["net"] }],
   },
+  { name: "NPU", rows: [{ title: "NPU", detail: "Contoso Neural Accelerator", keys: ["npu"] }] },
   { name: "其他", rows: [{ title: "其他", detail: "", keys: ["battery", "uptime"] }] },
 ].map((g) => ({ ...g, keys: g.rows.flatMap((r) => r.keys) }));
 const monitor = (keys: string[]) => ({
@@ -84,11 +86,24 @@ const monitor = (keys: string[]) => ({
   keys,
   order: monitorGroups.flatMap((g) => g.keys),
 });
+export const initialMarks = { hung: true, signature: true, elevated: true, x86: true };
+export type MarkPrefs = typeof initialMarks;
+export const trayMetrics = [
+  { value: "cpu", label: "CPU" },
+  { value: "memoryPercent", label: "内存" },
+  { value: "gpu", label: "GPU" },
+  { value: "gpuMem", label: "显存" },
+  { value: "diskActive", label: "磁盘活动时间" },
+  { value: "npu", label: "NPU" },
+];
 export const initialWidgets = {
+  limits: {} as Record<string, Limits>,
   section: "托盘",
   // The app icon, as in the app since 0.7.0 (settings.rs `TrayIcon` default).
   icon: "应用图标",
+  trayMetric: "cpu",
   card: true,
+  cardHints: true,
   trayMenu: "快捷面板",
   closeToTray: true,
   restore: "保留当前页面",
@@ -105,9 +120,10 @@ export const initialWidgets = {
   },
   taskbar: {
     ...monitor(["cpu", "memoryPercent", "net"]),
-    place: "托盘旁",
+    place: "任务栏左侧",
     size: "中",
     rows: "两行",
+    density: "标准",
     color: "单色",
     opacity: 100,
   },
@@ -121,7 +137,9 @@ export function setMonitor<K extends MonitorKind>(kind: K, patch: Partial<Widget
   setWidgets({ [kind]: { ...store.get().widgets[kind], ...patch } });
 }
 interface State {
+  exited: boolean;
   widgets: WidgetPrefs;
+  marks: MarkPrefs;
   paused: boolean;
   lanes: { id: number; key: string; overlay?: string }[];
   recording: {
@@ -150,6 +168,8 @@ interface State {
 }
 let state: State = {
   widgets: initialWidgets,
+  exited: false,
+  marks: initialMarks,
   paused: false,
   lanes: [{ id: 1, key: "cpu", overlay: "temp" }],
   recording: {

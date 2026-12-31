@@ -2,15 +2,17 @@
 "use client";
 import { Icon } from "./icons";
 import { useId, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
-import { adapterAt, adapters, diskAt, disks, gpuAt, gpus, sampleAt } from "./model";
+import { adapterAt, adapters, diskAt, disks, gpuAt, gpus, npuLoad, sampleAt } from "./model";
 import { byMetric } from "./metrics";
 import { fill } from "./historyTime";
 import { translate } from "./i18n";
 import { monitorGroups, setMonitor, useShared, type MonitorKind } from "./store";
-export const taskbarStyles = ["标签", "曲线", "胶囊", "大数字"];
+import { defaults, level, type Level, type Limits } from "./limits";
+export const taskbarStyles = ["标签", "双排曲线", "曲线", "胶囊", "大数字"];
 export const desktopStyles = ["列表", "曲线", "仪表"];
 const styleKeys: Record<string, string> = {
   标签: "label",
+  双排曲线: "graphs",
   曲线: "curve",
   胶囊: "capsule",
   大数字: "number",
@@ -40,8 +42,9 @@ const metric: Record<string, { name: string; short: string; option: string; tag?
   net: { name: "网络", short: "", option: "收发速率", family: 4 },
   battery: { name: "电池", short: "电池", option: "电量", family: 5 },
   uptime: { name: "正常运行时间", short: "运行", option: "正常运行时间", family: 6 },
+  npu: { name: "NPU", short: "NPU", option: "利用率", tag: "利用率", family: 7 },
 };
-const tones = ["cpu", "mem", "gpu", "io", "net", "bat", "ink"];
+const tones = ["cpu", "mem", "gpu", "io", "net", "bat", "ink", "npu"];
 type Part = { mark: string; text: string; widest: string };
 export type Gauge = {
   id: string;
@@ -52,7 +55,7 @@ export type Gauge = {
   parts: Part[];
   fraction: number | null;
   bar: boolean;
-  high: boolean;
+  high: Level;
   /** Recent values, 0–1, oldest first: one series, or a pair's two. */
   trend: number[][] | null;
   /** The device it is of, none for all of them (or the main GPU). */
@@ -77,10 +80,11 @@ const nicOf = (device: string | undefined, t: number) => {
   return { rx: sum(list.map((a) => a.rx)), tx: sum(list.map((a) => a.tx)) };
 };
 const gpuOf = (device: string | undefined) => gpus.find((g) => g.id === device) ?? [...gpus].sort((x, y) => y.dedicated - x.dedicated)[0];
-const reader = (id: string, device?: string): ((t: number) => number) => {
+export const reader = (id: string, device?: string): ((t: number) => number) => {
   const g = gpuOf(device);
   const read: Record<string, (t: number) => number> = {
     cpu: (t) => sampleAt(t).cpu,
+    npu: npuLoad,
     temp: (t) => 62 + sampleAt(t).cpu * 0.32,
     clock: (t) => 2.5 + sampleAt(t).cpu * 0.035,
     power: (t) => 28 + sampleAt(t).cpu * 0.82,
@@ -103,9 +107,9 @@ const reader = (id: string, device?: string): ((t: number) => number) => {
 const second = (id: string, device?: string) => (t: number) => (id === "disk" ? diskOf(device, t).write : nicOf(device, t).tx);
 // A GPU's name without its maker's marks where a model number stays (monitors.rs `gpu_name`).
 const gpuName = (name: string) => {
-  let out = name.replace(/((R|TM|tm))/g, "").split(/s+/).filter(Boolean).join(" ");
+  let out = name.replace(/\((R|TM|tm)\)/g, "").split(/\s+/).filter(Boolean).join(" ");
   for (const maker of ["NVIDIA ", "GeForce ", "AMD ", "Radeon ", "Intel "])
-    if (out.startsWith(maker) && /d/.test(out.slice(maker.length))) out = out.slice(maker.length);
+    if (out.startsWith(maker) && /\d/.test(out.slice(maker.length))) out = out.slice(maker.length);
   return out;
 };
 // What a device is called before its readings on the desktop monitor, and on the taskbar.
@@ -118,12 +122,17 @@ function deviceNames(id: string, device: string) {
   return { name: gpuName(g.model), short: "GPU" + (g.index + 1) };
 }
 // A reading's gauge at `tick` (monitors.rs `gauges`): "metric" or "metric@device".
-export function gauge(key: string, tick: number, needTrend = true): Gauge {
+export function gauge(key: string, tick: number, needTrend = true, limits: Record<string, Limits> = {}): Gauge {
   const [id, device] = key.split("@");
   const m = metric[id],
     get = reader(id, device),
     v = get(tick);
   const paired = id === "disk" || id === "net";
+  const limited = id === "mem" ? "memoryPercent" : id;
+  const read = id === "mem" ? reader(limited) : get;
+  const other = paired ? second(id, device) : null;
+  const high = id === "uptime" ? false : level(limited, limits[limited] ?? defaults(limited), tick,
+    t => other ? Math.max(read(t), other(t)) / MB : read(t));
   const named = device ? deviceNames(id, device) : null;
   const base = {
     id: key,
@@ -133,7 +142,7 @@ export function gauge(key: string, tick: number, needTrend = true): Gauge {
     family: m.family,
     device: device ?? "",
   };
-  const one = (text: string, widest: string, fraction: number | null, high = false) => ({
+  const one = (text: string, widest: string, fraction: number | null) => ({
     ...base,
     parts: [{ mark: "", text, widest }],
     fraction,
@@ -148,15 +157,16 @@ export function gauge(key: string, tick: number, needTrend = true): Gauge {
     case "memoryPercent":
     case "gpu":
     case "gpuMem":
+    case "npu":
     case "diskActive":
     case "battery":
-      return { ...one(Math.round(v) + "%", "100%", v / 100, id !== "battery" && Math.round(v) >= 80), trend: needTrend ? [history(get, (x) => x / 100)] : null };
+      return { ...one(Math.round(v) + "%", "100%", v / 100), trend: needTrend ? [history(get, (x) => x / 100)] : null };
     case "temp":
     case "gpuTemp":
     case "diskTemp":
-      return { ...one(Math.round(v) + " °C", "100 °C", v / 100, Math.round(v) >= (id === "diskTemp" ? 70 : 80)), trend: needTrend ? [history(get, (x) => x / 100)] : null };
+      return { ...one(Math.round(v) + " °C", "100 °C", v / 100), trend: needTrend ? [history(get, (x) => x / 100)] : null };
     case "mem":
-      return { ...one((v / GB).toFixed(1) + " GB", "32.0 GB", v / (32 * GB), v / (32 * GB) >= 0.8), trend: needTrend ? [history(get, (x) => x / (32 * GB))] : null };
+      return { ...one((v / GB).toFixed(1) + " GB", "32.0 GB", v / (32 * GB)), trend: needTrend ? [history(get, (x) => x / (32 * GB))] : null };
     case "clock":
     case "gpuClock": {
       const top = needTrend ? peak(get) * 1.05 : 1;
@@ -173,8 +183,8 @@ export function gauge(key: string, tick: number, needTrend = true): Gauge {
     }
     case "disk":
     case "net": {
-      const other = second(id, device),
-        top = needTrend ? Math.max(peak(get), peak(other)) : 1;
+      const other = second(id, device);
+      const top = needTrend ? Math.max(peak(get), peak(other)) : 1;
       const marks = id === "disk" ? ["读", "写"] : ["↓", "↑"];
       return {
         ...base,
@@ -184,7 +194,7 @@ export function gauge(key: string, tick: number, needTrend = true): Gauge {
         ],
         fraction: null,
         bar: false,
-        high: false,
+        high,
         trend: needTrend ? [history(get, (x) => x / top), history(other, (x) => x / top)] : null,
       };
     }
@@ -203,13 +213,45 @@ export function groupsOf(list: Gauge[]) {
   return out;
 }
 const tone = (g: Gauge) => "var(--" + (g.family === 6 ? "a-ink" : "w-" + tones[g.family]) + ")";
-// A value: figures, then its unit smaller and quieter, on one baseline (desk.rs `value`).
+const meterTone = (g: Gauge) => g.high === "critical" ? "var(--a-danger, #ff6a5c)" : g.high ? "var(--w-high)" : tone(g);
+// Track the natural text width, independent of the room held by the grid.
+// A width is current until it changes. Retain it for another minute.
+function reserveReading(text: HTMLSpanElement | null) {
+  const slot = text?.parentElement;
+  if (!text || !slot) return;
+  const peaks: { width: number; until: number }[] = [];
+  let current = 0;
+  let timer: number | undefined;
+  const fit = () => {
+    window.clearTimeout(timer);
+    const now = performance.now();
+    while (peaks.length && peaks[0].until <= now) peaks.shift();
+    slot.style.minWidth = peaks.length ? peaks[0].width + "px" : "";
+    if (peaks.length) timer = window.setTimeout(fit, Math.ceil(peaks[0].until - now));
+  };
+  const observer = new ResizeObserver(([entry]) => {
+    const width = Math.ceil(entry.contentRect.width);
+    if (!width || width === current) return;
+    if (current > width) peaks.push({ width: current, until: performance.now() + 60_000 });
+    while (peaks.length && peaks[peaks.length - 1].width <= width) peaks.pop();
+    current = width;
+    fit();
+  });
+  observer.observe(text);
+  return () => {
+    observer.disconnect();
+    window.clearTimeout(timer);
+    slot.style.minWidth = "";
+  };
+}
+
+// A value: figures, then its unit smaller and quieter, on one baseline.
 function pieces(text: string) {
   const out: [string, boolean][] = [];
   for (const run of text.match(/[\d.,:\-—]+|[^\d\s.,:\-—]+(?: [^\d\s]+)*/g) ?? []) out.push([run, !/^[\d.,:\-—]+$/.test(run)]);
   return out;
 }
-function Value({ text, size, high, widest, whole }: { text: string; size: [number, number]; high?: boolean; widest?: string; whole?: boolean }) {
+function Value({ text, size, high, widest, whole }: { text: string; size: [number, number]; high?: Level; widest?: string; whole?: boolean }) {
   const draw = (t: string) =>
     (whole ? ([[t, false]] as [string, boolean][]) : pieces(t)).map(([piece, unit], i) => (
       <span key={i} className={unit ? "w-unit" : "w-fig"} style={{ fontSize: unit ? size[1] : size[0] }}>
@@ -218,7 +260,7 @@ function Value({ text, size, high, widest, whole }: { text: string; size: [numbe
     ));
   return (
     <span className="w-value" data-high={high || undefined}>
-      <span>{draw(text)}</span>
+      <span ref={widest === "" ? reserveReading : undefined}>{draw(text)}</span>
       {widest && <span aria-hidden="true">{draw(widest)}</span>}
     </span>
   );
@@ -232,14 +274,14 @@ function Rate({ g, part, size }: { g: Gauge; part: Part; size: [number, number] 
   return (
     <span className="w-rate">
       <em style={{ color: tone(g) }}>{part.mark}</em>
-      <Value text={part.text} size={size} widest={part.widest} />
+      <Value text={part.text} size={size} widest={part.widest} high={g.high} />
     </span>
   );
 }
 function Bar({ g, height }: { g: Gauge; height: number }) {
   return (
     <i className="w-bar" style={{ height, borderRadius: height / 2 }}>
-      <i style={{ width: (g.fraction ?? 0) * 100 + "%", background: g.high ? "var(--w-high)" : tone(g) }} />
+      <i style={{ width: (g.fraction ?? 0) * 100 + "%", background: meterTone(g) }} />
     </i>
   );
 }
@@ -385,7 +427,7 @@ function Ring({ g }: { g: Gauge }) {
           cy="23"
           r={r}
           fill="none"
-          stroke={g.high ? "var(--w-high)" : tone(g)}
+          stroke={meterTone(g)}
           strokeWidth="6"
           strokeLinecap="round"
           strokeDasharray={`${c * f} ${c}`}
@@ -433,7 +475,7 @@ function Strip({ groups }: { groups: Gauge[][] }) {
         <div className="w-strip-group" key={list[0].id}>
           {list[0].bar && (
             <i className="w-meter">
-              <i style={{ height: (list[0].fraction ?? 0) * 100 + "%", background: list[0].high ? "var(--w-high)" : tone(list[0]) }} />
+              <i style={{ height: (list[0].fraction ?? 0) * 100 + "%", background: meterTone(list[0]) }} />
             </i>
           )}
           {list.flatMap((g, at) => {
@@ -451,7 +493,7 @@ function Strip({ groups }: { groups: Gauge[][] }) {
                       {which === 0 && title}
                       <em style={{ color: tone(g) }}>{p.mark}</em>
                     </small>
-                    <Value text={p.text} size={TALL} widest={p.widest} />
+                    <Value text={p.text} size={TALL} widest={p.widest} high={g.high} />
                   </span>
                 ));
           })}
@@ -460,27 +502,23 @@ function Strip({ groups }: { groups: Gauge[][] }) {
     </div>
   );
 }
-type Cell = { label: string; name: string; run: number; value: string; widest: string; high: boolean };
+type Cell = { label: string; name: string; run: number; value: string; widest: string; high: Level };
 // `plain`: of no device, so in no device's colour (`Tone::Plain`).
-type TaskGroup = { cells: Cell[]; tone: string; plain: boolean; history: number[] };
+type TaskGroup = { cells: Cell[]; tone: string; plain: boolean; history: number[]; histories: number[][] };
 // The taskbar's cells: a single value under its short name, a pair of rates
 // under their marks; a CPU or GPU reading after another of its device also
 // has its parameter's name (monitors.rs `taskbar_groups`).
-function taskGroups(list: Gauge[]): TaskGroup[] {
+function taskGroups(list: Gauge[], fixed: boolean): TaskGroup[] {
   let run = 0;
   return list.map((g, index) => {
     const before = list[index - 1];
     const follows = (g.family === 0 || g.family === 2) && !!before && before.family === g.family;
     if (!follows) run = index + 1;
-    return {
-      tone: tone(g),
-      plain: g.family === 6,
-      history: g.trend?.[0] ?? [],
-      cells:
-        g.parts.length === 1
-          ? [{ label: g.short, name: follows ? (metric[g.id].tag ?? "") : "", run, value: g.parts[0].text, widest: g.parts[0].widest, high: g.high }]
-          : g.parts.map((p) => ({ label: g.short + p.mark, name: "", run, value: p.text, widest: p.widest, high: false })),
-    };
+    const cells =
+      g.parts.length === 1
+        ? [{ label: g.short, name: follows ? (metric[g.id.split("@")[0]].tag ?? "") : "", run, value: g.parts[0].text, widest: fixed ? g.parts[0].widest : "", high: g.high }]
+        : g.parts.map((p) => ({ label: g.short + p.mark, name: "", run, value: p.text, widest: fixed ? p.widest : "", high: g.high }));
+    return { tone: tone(g), plain: g.family === 6, history: g.trend?.[0] ?? [], histories: g.trend ?? [], cells };
   });
 }
 // Columns of `rows` cells: a group's cells stay together, single cells share a column.
@@ -505,7 +543,7 @@ function stacks(groups: TaskGroup[], rows = 2) {
   return columns;
 }
 const tag = (c: Cell) => c.name || c.label;
-function Room({ value, widest, size, unit, high }: { value: string; widest: string; size: number; unit?: number; high?: boolean }) {
+function Room({ value, widest, size, unit, high }: { value: string; widest: string; size: number; unit?: number; high?: Level }) {
   return <Value text={value} size={[size, unit ?? size]} high={high} widest={widest} whole={unit === undefined} />;
 }
 function TaskFace({
@@ -590,17 +628,25 @@ function TaskFace({
         ))}
       </>
     );
-  const cols = stacks(groups, rows);
+  const graphs = style === "双排曲线";
+  const rowCount = graphs ? 2 : rows;
+  const cols = stacks(groups, rowCount);
   return (
     <>
       {cols.map((column, n) => (
         <span className="w-tb-column" key={n}>
           {column.map(([c, g], row) => {
-            const before = row > 0 ? column[row - 1][0] : rows === 1 && n > 0 ? (cols[n - 1].at(-1)?.[0] ?? null) : null;
+            const before = row > 0 ? column[row - 1][0] : rowCount === 1 && n > 0 ? (cols[n - 1].at(-1)?.[0] ?? null) : null;
             const shown = before && before.run === c.run ? tag(c) : c.label;
             const valueColor = !c.high && colored && !g.plain ? g.tone : undefined;
+            const series = graphs ? (g.histories.length > 1 ? g.histories[row] : g.histories[0]) : undefined;
             return (
               <span className="w-tb-row" key={c.label + row} style={valueColor ? ({ "--tb-val": valueColor } as CSSProperties) : undefined}>
+                {series && series.length > 1 && (
+                  <span className="w-tb-behind" style={{ "--tone": g.tone } as CSSProperties}>
+                    <TaskCurve values={series} />
+                  </span>
+                )}
                 {/* In its device's colour, as a figure's name; a reading of no device keeps the quieter ink. */}
                 {shown && (
                   <span className="w-tb-name" style={g.plain ? undefined : { color: g.tone }}>
@@ -650,11 +696,11 @@ export function MonitorFace({
 }) {
   const { widgets } = useShared();
   const cfg = widgets[kind];
-  let ids = cfg.order.filter((id) => cfg.keys.includes(id) && metric[id]);
+  let ids = cfg.order.filter((id) => cfg.keys.includes(id) && metric[id.split("@")[0]]);
   // The taskbar's previews show its first two readings (monitors.rs `taskbar_previews`).
   if (preview && kind === "taskbar") ids = ids.length ? ids.slice(0, 2) : ["cpu", "memoryPercent"];
-  const needTrend = style === "曲线";
-  const list = ids.map((id) => gauge(id, tick, needTrend));
+  const needTrend = style === "曲线" || style === "双排曲线";
+  const list = ids.map((id) => gauge(id, tick, needTrend, widgets.limits));
   const groups = groupsOf(list);
   const grouping = { 卡片: "cards", 色条: "stripes", 分隔线: "rules" }[widgets.desktop.grouping] ?? "cards";
   const taskbarFactor = { 小: 0.85, 中: 1, 大: 1.1 }[widgets.taskbar.size] ?? 1;
@@ -669,14 +715,16 @@ export function MonitorFace({
     <div
       className="w-face"
       data-kind={kind}
+      data-density={kind === "taskbar" ? { 紧凑: "compact", 宽松: "loose" }[widgets.taskbar.density] : undefined}
       data-style={styleKeys[style]}
       data-grouping={kind === "desktop" ? grouping : undefined}
       style={faceStyle}
     >
       {kind === "taskbar" ? (
         <TaskFace
+          key={[style, taskbarFactor, ...ids].join("|")}
           style={style}
-          groups={taskGroups(list)}
+          groups={taskGroups(list, preview || style === "曲线")}
           rows={widgets.taskbar.rows === "一行" ? 1 : 2}
           colored={widgets.taskbar.color === "彩色"}
           factor={taskbarFactor}
@@ -716,7 +764,7 @@ export function Styles({ kind, tick = 0 }: { kind: MonitorKind; tick?: number })
 // The readings checklist (components.rs `metric_card`): a block per kind, a row
 // per device where there are several; in the taskbar monitor's panel, a kind's
 // devices as tabs, or as its options when each has one reading.
-const groupTones: Record<string, string> = { CPU: "cpu", 内存: "mem", GPU: "gpu", 磁盘: "io", 网络: "net", 其他: "bat" };
+const groupTones: Record<string, string> = { CPU: "cpu", 内存: "mem", GPU: "gpu", NPU: "npu", 磁盘: "io", 网络: "net", 其他: "bat" };
 export function Readings({ kind, compact = false }: { kind: MonitorKind; compact?: boolean }) {
   const cfg = useShared().widgets[kind];
   const [lifted, setLifted] = useState<string | null>(null);

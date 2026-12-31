@@ -6,7 +6,8 @@
   "saveFailed": "Não foi possível salvar a configuração: {error}",
   "welcome": {
     "title": "Bem-vindo ao Argus",
-    "body": "O Argus é um gerenciador de tarefas moderno para Windows. Ele exibe processos, desempenho, serviços, aplicativos de inicialização e conexões de rede, além de registrar o histórico de uso de recursos. As próximas etapas configuram os ajustes principais; cada etapa pode ser pulada e tudo pode ser alterado depois em Configurações."
+    "intro": "<b>O Argus é gratuito e de código aberto.</b> Ele pode finalizar processos, controlar serviços e obter permissões de administrador; baixe-o somente destas duas fontes oficiais.",
+    "only": "{site} é o único site oficial, sem outros domínios nem parceiros de distribuição."
   },
   "display": {
     "title": "Exibição e atualização",
@@ -26,14 +27,14 @@
   "components": {
     "title": "Bandeja do sistema e monitores",
     "body": "Acompanhe o estado do sistema sem abrir a janela: a bandeja do sistema, a barra de tarefas e a área de trabalho podem exibir leituras em tempo real.",
-    "trayHint": "Todos os estilos, exceto o ícone do aplicativo, refletem o uso da CPU em tempo real.",
+    "trayHint": "Escolha um estilo dinâmico para ver a métrica abaixo.",
     "taskbarHint": "Mantém leituras de CPU, memória e outras na barra de tarefas.",
     "desktopHint": "Exibe leituras em uma pequena janela na área de trabalho.",
     "more": "As leituras, os estilos e os limites podem ser ajustados na página Componentes."
   },
   "update": {
     "title": "Manter atualizado",
-    "body": "O Argus obtém novas versões pelo GitHub Releases. Os instaladores passam por verificação de assinatura e nada é instalado sem confirmação manual.",
+    "body": "O Argus procura atualizações na fonte escolhida. Verifica as assinaturas do instalador e pede confirmação antes de instalar.",
     "checkHint": "Verifica cerca de 1 minuto após iniciar e depois uma vez por dia.",
     "notifyHint": "Usa notificações do Windows enquanto o Argus estiver oculto ou em segundo plano.",
     "betaHint": "O canal Beta também recebe pré-lançamentos, trazendo novidades antes, porém com estabilidade possivelmente menor.",
@@ -43,20 +44,20 @@
   "privilege": {
     "title": "Serviço privilegiado (opcional)",
     "body": "Por padrão, o Argus é executado com permissões padrão, não podendo ler detalhes de alguns processos do sistema nem finalizá-los ou ajustá-los. O serviço privilegiado opcional é executado em segundo plano como SYSTEM e permite:",
-    "bodyElevated": "O Argus está em execução como administrador, portanto o gerenciamento de processos não requer o serviço privilegiado; porém, os sensores de kernel e a substituição do Gerenciador de Tarefas ainda dependem dele. O serviço privilegiado opcional é executado em segundo plano como SYSTEM e permite:",
+    "bodyElevated": "O Argus está em execução como administrador, portanto o gerenciamento de processos não requer o serviço privilegiado; porém, os sensores do kernel e a substituição do Gerenciador de Tarefas ainda dependem dele. O serviço privilegiado opcional é executado em segundo plano como SYSTEM e permite:",
     "features": {
       "end": "Finalizar, suspender ou retomar processos de outros usuários (exceto processos críticos do sistema)",
       "tune": "Definir prioridade e Modo de eficiência (inclusive por meio de regras), além das prioridades de I/O e memória",
-      "inspect": "Consultar arquivos em uso, tráfego de rede e leitura/gravação de disco por processo e dados SMART dos discos",
+      "inspect": "Consultar nomes de usuário, arquivos em uso e atividade de rede e disco por processo, além de dados SMART dos discos",
       "control": "Controlar e excluir serviços do Windows e encerrar conexões de rede",
-      "sensors": "Fornecer acesso aos sensores de kernel (o driver é ativado separadamente)"
+      "sensors": "Fornecer acesso aos sensores do kernel (o driver é ativado separadamente)"
     },
-    "risk": "A autorização pertence à conta atual do Windows: qualquer programa executado nessa conta pode usar essas funções, o que equivale a privilégios parciais de administrador. Instale apenas em uma conta de uso próprio.",
-    "replace": "As próximas etapas oferecem os sensores de kernel e a substituição do Gerenciador de Tarefas.",
+    "risk": "Somente cópias verificadas do Argus nesta conta do Windows podem usar o serviço. Essas ações dispensam nova confirmação e podem interferir no antivírus ou nos backups. Baixe o Argus de uma fonte confiável.",
+    "replace": "As próximas etapas oferecem os sensores do kernel e a substituição do Gerenciador de Tarefas.",
     "manage": "Consulte os detalhes, atualize ou reinstale o serviço em Configurações → Permissões."
   },
   "sensors": {
-    "title": "Sensores de kernel (opcional)",
+    "title": "Sensores do kernel (opcional)",
     "body": "Lê os sensores internos do processador para complementar dados de temperatura e potência.",
     "install": "A permissão de administrador será solicitada quando for necessário instalar ou iniciar o PawnIO.",
     "checking": "Verificando status",
@@ -64,7 +65,7 @@
     "disabled": "Desativado",
     "needsService": "Instale e inicie o serviço privilegiado primeiro. Se um serviço existente não conseguir conectar, atualize-o em Configurações.",
     "configureService": "Configurar serviço privilegiado",
-    "enable": "Ativar sensores de kernel",
+    "enable": "Ativar sensores do kernel",
     "manage": "Visualize as leituras na página Desempenho e desative os sensores em Configurações → Permissões. Desativá-los não desinstala o driver compartilhado."
   },
   "taskManager": {
@@ -78,10 +79,10 @@
     "title": "Tudo pronto",
     "body": "Alguns atalhos para usar o Argus com mais agilidade:",
     "pages": "{keys} ou {cycle} alterna entre páginas; {search} pesquisa na página atual",
-    "menu": "Clique com o botão direito em um processo para finalizá-lo, alterar a prioridade, ativar o Modo de eficiência ou adicionar uma regra; segure Ctrl ou Shift ao clicar para selecionar vários processos e agir em conjunto",
+    "menu": "Clique com o botão direito em um processo para finalizá-lo, alterar a prioridade, ativar o Modo de eficiência ou adicionar uma regra; segure Ctrl ou Shift ao clicar para selecionar vários processos e aplicar ações a todos de uma vez",
     "pick": "Arraste o botão de mira no canto superior direito até qualquer janela para localizar o processo correspondente",
     "drop": "Arraste um arquivo ou pasta para a janela para encontrar os processos que o estão usando",
-    "history": "A página Histórico registra o uso de recursos e os processos mais ocupados em cada momento; escolher “Observar processo” no menu de contexto de um processo mantém o registro contínuo das leituras desse programa",
+    "history": "A página Histórico registra o uso de recursos e os processos mais ativos em cada momento; escolher “Observar processo” no menu de contexto de um processo mantém o registro contínuo das leituras desse programa",
     "ai": "Ao ativar Configurações → Acesso de IA, clientes de IA neste computador podem consultar processos, desempenho e histórico em modo somente leitura via MCP",
     "reopen": "Este Guia de boas-vindas pode ser reaberto a qualquer momento na página Sobre."
   }

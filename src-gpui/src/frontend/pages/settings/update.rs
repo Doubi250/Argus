@@ -15,9 +15,10 @@ const CHANNELS: [(UpdateChannel, &str); 2] = [
 ];
 
 /// The routes on offer, each with the text that names it.
-const ROUTES: [(UpdateRoute, &str); 3] = [
+const ROUTES: [(UpdateRoute, &str); 4] = [
     (UpdateRoute::Auto, "settings.update.route.auto"),
     (UpdateRoute::Direct, "settings.update.route.direct"),
+    (UpdateRoute::Official, "settings.update.route.official"),
     (UpdateRoute::Proxy, "settings.update.route.proxy"),
 ];
 
@@ -178,6 +179,7 @@ impl Desktop {
                     this.request(
                         crate::app_command::AppCommand::OpenReleasePage {
                             version: version.clone(),
+                            portable_download: true,
                         },
                         None,
                         crate::app_command::RequestMeta::default(),
@@ -247,26 +249,9 @@ impl Desktop {
         if !self.held.settings.unread {
             self.update_preferences(cards, window, cx);
         }
-        let star = self.toggle(
-            "star-reminder",
-            label("settings.update.star.title"),
-            self.prefs.get(star::REMIND, true),
-            false,
-            |this, on, window, cx| this.preference(star::REMIND, json!(on), window, cx),
-            window,
-            cx,
-        );
-        cards.push(self.setting_text(
-            "starReminder",
-            "StarIcon",
-            "settings.update.star.title",
-            "settings.update.star.desc",
-            vec![star],
-        ));
     }
 
-    /// The update preferences come from settings.json. The star reminder
-    /// above is independent and is kept in preferences.json.
+    /// The update preferences come from settings.json.
     fn update_preferences(
         &mut self,
         cards: &mut Vec<SectionCard>,
@@ -298,9 +283,12 @@ impl Desktop {
             cx,
         );
         // The notification comes from the tray icon: while it is hidden the
-        // window says it instead (`announce_update`).
+        // window says it instead (`announce_update`). Without the automatic
+        // check, only a click on Check for updates finds a release to tell.
+        // The switch keeps its value either way.
         let tray_hidden = !self.held.settings.tray_visible;
-        let notify = self.superseded("setting-updateNotify", notify, tray_hidden);
+        let manual = !self.held.settings.update_check;
+        let notify = self.superseded("setting-updateNotify", notify, tray_hidden || manual);
         let notify_title = label("settings.update.notify.title");
         let notify_desc = label("settings.update.notify.desc");
         cards.push(SectionCard::new(
@@ -311,6 +299,13 @@ impl Desktop {
                 Some(
                     div()
                         .child(notify_desc.clone())
+                        .when(manual, |d| {
+                            d.child(self.setting_note(
+                                "InfoIcon",
+                                self.nav.palette.accent,
+                                label("settings.update.notify.manual"),
+                            ))
+                        })
                         .when(tray_hidden, |d| {
                             d.child(self.setting_note(
                                 "InfoIcon",
@@ -386,10 +381,14 @@ impl Desktop {
             "updateRoute",
             "GlobeIcon",
             "settings.update.route.label",
-            "settings.update.route.desc",
+            if route == UpdateRoute::Official {
+                "settings.update.route.mirrorOnly"
+            } else {
+                "settings.update.route.desc"
+            },
             vec![route_select],
         ));
-        if route != UpdateRoute::Direct {
+        if route.uses_proxy() {
             let proxy = self.held.settings.update_proxy.clone();
             let presets = crate::updater::PROXY_PRESETS;
             let custom = self.overlay.proxy_draft.is_some() || !presets.contains(&proxy.as_str());

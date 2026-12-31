@@ -3,6 +3,7 @@
 //! GPUs and batteries.
 
 mod battery;
+mod board;
 #[cfg(windows)]
 mod clock;
 mod cpu;
@@ -25,6 +26,7 @@ mod sensors;
 mod smooth_motion;
 #[cfg(windows)]
 pub mod startup_probe;
+mod support;
 mod vendor_gpu;
 
 #[cfg(windows)]
@@ -36,9 +38,12 @@ use crate::gpu_process::GpuAdapters;
 use serde::{Deserialize, Serialize};
 
 pub use battery::{BatteryInfo, BatteryStats};
+pub use board::BoardIdentity;
+#[cfg(windows)]
+pub use board::board_identity;
 #[cfg(windows)]
 pub use cpu::cpu_info;
-pub use cpu::{CpuInfo, CpuThread};
+pub use cpu::{CpuInfo, CpuThread, L3Cache};
 pub use disk::{DiskInfo, DiskStats};
 pub use gpu::{DirectXInfo, GpuInfo, GpuStats, GpuUtilSource};
 pub use gpu_details::{GpuDetails, GpuPolicy, GpuSlowdown};
@@ -51,12 +56,14 @@ pub use kernel_sensors::{
 pub use memory::memory_info;
 pub use memory::{MemoryInfo, MemorySensors, MemorySlot, MemoryTemperature, MemoryTiming};
 pub use net::{NicInfo, NicStats};
-pub use npu::NpuStats;
-#[cfg(windows)]
-pub use sensors::set_energy_meter_paused;
+pub use npu::{NpuInfo, NpuStats};
 pub use sensors::{CpuIdle, CpuPower, MeterPowerOrigin};
 #[cfg(windows)]
 pub use smooth_motion::smooth_motion_enabled;
+pub use support::{
+    BoardProbeFailure, SmuRead, SmuSampleState, SmuTableFrame, SmuTableSample, SupportGap,
+    SupportLog, UnsupportedCpu, UnsupportedSmuTable, disk_gap, model_code, support_gaps,
+};
 pub use vendor_gpu::GpuPowerSource;
 
 /// The adapters the performance page lists and those it leaves out, as
@@ -65,8 +72,11 @@ pub use vendor_gpu::GpuPowerSource;
 #[cfg(windows)]
 pub fn gpu_adapters() -> GpuAdapters {
     let npus = npu::NpuTracker::new();
-    gpu::GpuTracker::new_with_vendor(false, gpu::DirectXTiming::OnEnumeration, &npus.luids())
-        .adapters()
+    let mut adapters =
+        gpu::GpuTracker::new_with_vendor(false, gpu::DirectXTiming::OnEnumeration, &npus.luids())
+            .adapters();
+    adapters.npus = npus.luids();
+    adapters
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -207,10 +217,12 @@ impl HardwareTracker {
         self.gpus.node_engine(luid, node)
     }
     pub(crate) fn gpu_adapters(&self) -> GpuAdapters {
-        self.gpus.adapters()
+        let mut adapters = self.gpus.adapters();
+        adapters.npus = self.npus.luids();
+        adapters
     }
     pub(crate) fn gpu_needs_refresh(&self) -> bool {
-        self.gpus.needs_refresh()
+        self.gpus.needs_refresh() || self.npus.changed
     }
     /// Enumerates the GPUs again; see `GpuTracker::refresh`.
     pub(crate) fn refresh_gpus(&mut self, unknown: &HashSet<u64>) {
@@ -252,8 +264,24 @@ impl HardwareTracker {
     }
 
     pub(crate) fn sample(&mut self, busy_gpus: BusyGpuSet<'_>) -> Hardware {
-        use crate::diagnostics::startup_phase;
+        use crate::standby;
         use windows::Win32::System::Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount};
+        // A previous device may have blocked across the display turning off.
+        fn device<T: Default>(
+            phase: &'static str,
+            startup: &'static str,
+            read: impl FnOnce() -> T,
+        ) -> T {
+            standby::read(|| {
+                crate::diagnostics::sample_phase(phase, || {
+                    crate::diagnostics::startup_phase(startup, read)
+                })
+            })
+            .unwrap_or_default()
+        }
+        if standby::active().is_none() {
+            return Hardware::default();
+        }
         if unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) } != self.cpu.logical {
             self.cpu = Arc::new(cpu::cpu_info());
             self.sensors = sensors::Sensors::new(self.cpu.clone());
@@ -269,20 +297,12 @@ impl HardwareTracker {
             cpu_sensors: None,
             memory: self.memory.clone(),
             memory_sensors: None,
-            disks: crate::diagnostics::sample_phase("disks", || {
-                startup_phase("hardware.disk-sample", || self.disks.sample())
-            }),
-            nics: crate::diagnostics::sample_phase("network", || {
-                startup_phase("hardware.network-sample", || self.nics.sample())
-            }),
-            gpus: crate::diagnostics::sample_phase("gpu", || {
-                startup_phase("hardware.gpu-sample", || self.gpus.sample(busy_gpus))
-            }),
-            npus: crate::diagnostics::sample_phase("npu", || {
-                startup_phase("hardware.npu-sample", || self.npus.sample())
-            }),
-            batteries: crate::diagnostics::sample_phase("battery", || {
-                startup_phase("hardware.battery-sample", || self.batteries.sample())
+            disks: device("disks", "hardware.disk-sample", || self.disks.sample()),
+            nics: device("network", "hardware.network-sample", || self.nics.sample()),
+            gpus: device("gpu", "hardware.gpu-sample", || self.gpus.sample(busy_gpus)),
+            npus: device("npu", "hardware.npu-sample", || self.npus.sample()),
+            batteries: device("battery", "hardware.battery-sample", || {
+                self.batteries.sample()
             }),
         }
     }

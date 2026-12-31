@@ -2,7 +2,7 @@ use super::{Entry, Event, Kind, MAX_ENTRIES, Request};
 use crate::{
     NtBirthTicks,
     actions::ActionError,
-    nt,
+    nt::{self, object_text},
     util::{AlignedBuf, OwnedHandle, filetime_ticks},
 };
 use windows::Wdk::Foundation::{NtQueryObject, OBJECT_INFORMATION_CLASS};
@@ -148,52 +148,6 @@ fn emit_module(entry: Entry, emit: &mut impl FnMut(Event) -> bool) -> bool {
     emit(Event::Entry(entry))
 }
 
-fn object_text(handle: HANDLE, class: i32) -> Option<String> {
-    let mut buffer = AlignedBuf::with_capacity(1024);
-    for _ in 0..3 {
-        let mut needed = 0;
-        let status = unsafe {
-            NtQueryObject(
-                Some(handle),
-                OBJECT_INFORMATION_CLASS(class),
-                Some(buffer.as_mut_ptr()),
-                buffer.len() as u32,
-                Some(&mut needed),
-            )
-        };
-        if matches!(
-            status.0,
-            nt::STATUS_INFO_LENGTH_MISMATCH
-                | nt::STATUS_BUFFER_TOO_SMALL
-                | nt::STATUS_BUFFER_OVERFLOW
-        ) {
-            if needed as usize <= buffer.len() || needed > 128 * 1024 {
-                return None;
-            }
-            buffer.grow_to(needed as usize);
-            continue;
-        }
-        if status.0 < 0 {
-            return None;
-        }
-        let text = unsafe { *buffer.as_ptr().cast::<nt::UnicodeString>() };
-        if text.length == 0 {
-            return Some(String::new());
-        }
-        let start = text.buffer as usize;
-        let base = buffer.as_ptr() as usize;
-        if !text.length.is_multiple_of(2)
-            || !start.is_multiple_of(2)
-            || start < base
-            || start.checked_add(text.length as usize)? > base + buffer.len()
-        {
-            return None;
-        }
-        return Some(unsafe { text.to_string_lossy() });
-    }
-    None
-}
-
 // All fields in a resolved row come from this retained duplicate, never from
 // a handle-table entry that may already describe a different object.
 fn granted_access(local: HANDLE) -> Option<u32> {
@@ -259,6 +213,36 @@ fn object_type_of(probe: HANDLE) -> Option<(u32, String)> {
         .map(|entry| (entry.object_type, name))
 }
 
+const ETW_REGISTRATION: &str = "EtwRegistration";
+
+// A provider registration can appear in the snapshot but refuse duplication.
+// Learn its type index from the helper's own handles, never from an object
+// name or a hard-coded index. Only query type names, once per candidate type.
+fn etw_registration_type() -> Option<u32> {
+    let mut buffer = AlignedBuf::with_capacity(64 * 1024);
+    let own = nt::process_handles(
+        unsafe { GetCurrentProcess() },
+        64,
+        8 * 1024 * 1024,
+        &mut buffer,
+    )
+    .ok()?;
+    let mut checked = std::collections::HashSet::new();
+    for entry in own {
+        if !checked.insert(entry.object_type) {
+            continue;
+        }
+        let handle = HANDLE(entry.handle as _);
+        if object_text(handle, 2).as_deref() == Some(ETW_REGISTRATION) {
+            // This is a borrowed handle. Recheck both the type name and the
+            // index against a fresh snapshot in case the handle was reused.
+            let (index, name) = object_type_of(handle)?;
+            return (index == entry.object_type && name == ETW_REGISTRATION).then_some(index);
+        }
+    }
+    None
+}
+
 fn handles(
     request: Request,
     after: Option<u64>,
@@ -281,13 +265,15 @@ fn handles(
     // hide all subsequent handles. Resolution is live: each complete row comes
     // from one retained duplicate, including after a worker restart.
     if after.is_none() {
+        let etw = etw_registration_type();
         for h in &entries {
             if !emit(Event::Entry(Entry::Handle {
                 value: h.handle as u64,
                 object_type: job
                     .as_ref()
                     .filter(|(kind, _)| *kind == h.object_type)
-                    .map(|(_, name)| name.clone()),
+                    .map(|(_, name)| name.clone())
+                    .or_else(|| (etw == Some(h.object_type)).then(|| ETW_REGISTRATION.to_owned())),
                 name: None,
                 access: h.granted_access,
             })) {
@@ -403,6 +389,34 @@ mod tests {
             );
             assert!(matches!(events.last(), Some(Event::Resolved(_))));
         }
+    }
+
+    #[test]
+    fn registration_type_is_available_before_any_target_handle_is_duplicated() {
+        use super::{ETW_REGISTRATION, Entry};
+        use windows::Win32::System::Diagnostics::Etw::{EventRegister, EventUnregister, REGHANDLE};
+        use windows::core::GUID;
+
+        let provider = GUID::from_u128(0x1518a1ef_f893_4ccf_8096_1175a1067c64);
+        let mut registration = REGHANDLE::default();
+        assert_eq!(
+            unsafe { EventRegister(&provider, None, None, &mut registration) },
+            0
+        );
+        let mut found = false;
+        let result = scan(current(Kind::Handles), |event| {
+            if let Event::Entry(Entry::Handle {
+                object_type: Some(name),
+                ..
+            }) = &event
+            {
+                found |= name == ETW_REGISTRATION;
+            }
+            !matches!(event, Event::Progress(_))
+        });
+        unsafe { EventUnregister(registration) };
+        result.unwrap();
+        assert!(found);
     }
 
     #[test]

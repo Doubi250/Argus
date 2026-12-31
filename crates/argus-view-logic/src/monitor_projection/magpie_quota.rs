@@ -186,10 +186,14 @@ impl Provider<'_> {
 
 /// Never mutate the saved selection or the shared desktop projection. The
 /// first selected ID remains the taskbar click, hover and overflow key.
-pub fn combine(shown: &mut Vec<Gauge>, selected: &[Reading], items: &[ExternalItem]) {
+pub fn combine(
+    shown: &mut Vec<Gauge>,
+    selected: &[Reading],
+    items: &[ExternalItem],
+) -> Vec<Vec<Reading>> {
     let groups = providers(selected, items);
     if groups.is_empty() {
-        return;
+        return Vec::new();
     }
     shown.retain_mut(|gauge| {
         if gauge.reading.metric != Metric::External {
@@ -207,6 +211,16 @@ pub fn combine(shown: &mut Vec<Gauge>, selected: &[Reading], items: &[ExternalIt
         group.apply(gauge);
         true
     });
+    groups
+        .into_iter()
+        .map(|group| {
+            group
+                .members
+                .into_iter()
+                .map(|member| Reading::of(Metric::External, Some(member.id.to_owned())))
+                .collect()
+        })
+        .collect()
 }
 
 #[derive(Clone, PartialEq)]
@@ -376,6 +390,63 @@ mod tests {
         assert_eq!(details.accounts[0].periods, ["80%", "0%"]);
         assert_eq!(details.accounts[1].periods, ["60%", "0%"]);
         assert!(card(&items[0].id, &selected[..2], &items).is_none());
+    }
+
+    #[test]
+    fn totals_aliases_and_details_use_only_the_members_of_each_manual_group() {
+        use crate::monitor_groups::bar_shown;
+        use crate::monitor_projection::magpie::{members, project};
+        use argus_core::monitors::{MonitorGroup, TaskbarMonitor};
+
+        let items = [
+            account("one", 20., Some(40.)),
+            account("two", 40., Some(60.)),
+            account("three", 80., Some(90.)),
+            account("four", 90., Some(100.)),
+        ];
+        let all = items
+            .each_ref()
+            .map(|item| Reading::of(Metric::External, Some(item.id.clone())));
+        let mut bar = TaskbarMonitor::default();
+        bar.names.insert(all[0].text(), "Team".into());
+        bar.set_groups(vec![
+            MonitorGroup::new("left", all[..2].to_vec()),
+            MonitorGroup::new("right", all[2..].to_vec()),
+        ]);
+        let make = |readings: &[Reading]| gauges(None, readings, false, &Thresholds::default());
+        let projected = project(&bar, &Default::default(), &items, make);
+        let tiles = bar_shown(&projected.gauges, None, &projected.monitor);
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles[0].cells[0].key, all[0].text());
+        assert_eq!(tiles[1].cells[0].key, all[2].text());
+        assert_eq!(tiles[0].cells[0].label, "Team 5h");
+        assert_eq!(tiles[0].cells[1].label, "Team 7d");
+        assert_eq!(tiles[0].cells[0].value, "1.4/2");
+        assert_eq!(tiles[1].cells[0].value, "0.3/2");
+        assert_eq!(tiles[0].bunch, Some(0));
+        assert_eq!(tiles[1].bunch, Some(1));
+        for index in [0, 2] {
+            let local = members(&bar, &all[index]);
+            let summary = card(&items[index].id, local, &items).unwrap();
+            assert_eq!(summary.accounts.len(), 2);
+            assert_eq!(summary.accounts[0].name, items[index].name);
+            assert!(card(&items[2 - index].id, local, &items).is_none());
+        }
+        assert_eq!(bar.readings(), all);
+        bar.set_groups(
+            all.iter()
+                .map(|r| MonitorGroup::new(r.text(), vec![r.clone()]))
+                .collect(),
+        );
+        let singles = project(&bar, &Default::default(), &items, make);
+        assert_eq!(singles.gauges.len(), 4);
+        assert!(card(&items[0].id, members(&bar, &all[0]), &items).is_none());
+        bar.set_groups(Vec::new());
+        let auto = project(&bar, &Default::default(), &items, make);
+        assert_eq!(auto.gauges.len(), 1);
+        let mut editable = crate::monitor_groups::bar_groups(&auto.monitor, &auto.gauges);
+        auto.expand(&mut editable);
+        assert_eq!(editable[0].readings, all);
     }
 
     #[test]
