@@ -82,12 +82,18 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// The active-route suffix changes independently of the value. Reserve
-    /// space for two digits, without drawing a placeholder while idle.
+    /// How much room the name keeps, including space for the route count.
     fn name_width(&self, fonts: &impl Fonts, text: &str, size: i32) -> i32 {
+        self.measure_name(fonts, text, size).1
+    }
+
+    /// The width of the visible name and the width to reserve for it.
+    /// Anchor the text by the former so an absent or short badge does
+    /// not pull a centred or right-aligned name to the left.
+    fn measure_name(&self, fonts: &impl Fonts, text: &str, size: i32) -> (i32, i32) {
         let width = fonts.width(text, size, false);
         if self.key != "external@magpie:today" || self.name.is_empty() {
-            return width;
+            return (width, width);
         }
         let base = text
             .rsplit_once('·')
@@ -104,7 +110,7 @@ impl Cell {
             .max()
             .unwrap_or_default();
         let reserved = fonts.width(&format!("{base}·"), size, false) + 2 * digit;
-        width.max(reserved)
+        (width, width.max(reserved))
     }
 
     fn value_shade(&self) -> Shade {
@@ -2209,8 +2215,8 @@ fn figures(
                 let now = figure_width(fonts, &cell.value, large, unit);
                 let widest = figure_width(fonts, &cell.widest, large, unit);
                 let room = held(&mut reserve, cell.kept(&key), now, widest);
-                let name = cell.name_width(fonts, cell.tag(), name_size);
-                let width = name.max(room.kept);
+                let (name, reserved) = cell.measure_name(fonts, cell.tag(), name_size);
+                let width = reserved.max(room.kept);
                 let at = |content| aligned(side, [x, x + width], content);
                 let (tag_paint, tag_shade) = label_paint(look, group);
                 let baseline = if cell.tag().is_empty() {
@@ -3491,6 +3497,33 @@ mod tests {
     }
 
     #[test]
+    fn figures_align_the_visible_badge_without_moving_the_value() {
+        let key = "external@magpie:today";
+        // At 10 px per character the badge adds 30 px to the visible name.
+        for (align, offset) in [
+            (Align::Auto, 15),
+            (Align::Center, 15),
+            (Align::Left, 0),
+            (Align::Right, 30),
+        ] {
+            let look = Look {
+                align,
+                ..look(Style::Figures)
+            };
+            let draw = |label: &str| {
+                let mut item = keyed(single(label, "20.6M"), key);
+                item.cells[0].name = label.into();
+                lay_out(&[item], 48, 1., look, &Even, None)
+            };
+            let idle = draw("Magpie");
+            let active = draw("Magpie·10");
+            assert_eq!(idle.width, active.width);
+            assert_eq!(idle.runs[0].x, active.runs[0].x + offset, "{align:?}");
+            assert_eq!(idle.runs[1..], active.runs[1..]);
+        }
+    }
+
+    #[test]
     fn proportional_badges_keep_neighbors_hit_boxes_and_overflow_in_both_orientations() {
         use super::{Target, lay_out_column};
         // "88" is particularly narrow in this face. A representative
@@ -3558,7 +3591,19 @@ mod tests {
                         let anchors = |l: &Layout| {
                             l.runs
                                 .iter()
-                                .map(|run| (run.x, run.baseline, run.size))
+                                .enumerate()
+                                .map(|(i, run)| {
+                                    // The centred title changes its left edge, never
+                                    // its centre, the value or a neighbouring run.
+                                    let mut x = run.x;
+                                    if !vertical && style == Style::Figures && i == 0 {
+                                        let [left, _, right, _] = l.lit[0].rect;
+                                        let drawn = Proportional.width(&run.text, run.size, false);
+                                        assert_eq!(x, left + (right - left - drawn) / 2);
+                                        x = left;
+                                    }
+                                    (x, run.baseline, run.size)
+                                })
                                 .collect::<Vec<_>>()
                         };
                         assert_eq!(anchors(&layout), anchors(first));
